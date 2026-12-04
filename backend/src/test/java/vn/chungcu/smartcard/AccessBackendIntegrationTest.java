@@ -52,10 +52,11 @@ class AccessBackendIntegrationTest {
     private static final String GATE_2_KEY = "demo-gate-02-secret-key-32-bytes!";
 
     private static PostgreSQLContainer<?> postgresContainer;
+    private static String localSchema;
 
     @DynamicPropertySource
     static void configureDatasource(DynamicPropertyRegistry registry) {
-        if (DockerClientFactory.instance().isDockerAvailable()) {
+        if (System.getProperty("test.db.url") == null && DockerClientFactory.instance().isDockerAvailable()) {
             postgresContainer = new PostgreSQLContainer<>("postgres:16-alpine");
             postgresContainer.start();
             registry.add("spring.datasource.url", postgresContainer::getJdbcUrl);
@@ -65,26 +66,37 @@ class AccessBackendIntegrationTest {
             String url = System.getProperty("test.db.url", "jdbc:postgresql://localhost:5432/sc_chungcu_test");
             String user = System.getProperty("test.db.user", "sc_app");
             String pass = System.getProperty("test.db.password", "sc_dev_password");
-            resetLocalSchema(url, user, pass);
+            String schema = "sc_test_" + UUID.randomUUID().toString().replace("-", "");
+            executeLocalSchemaStatement("CREATE SCHEMA " + schema);
+            localSchema = schema;
             registry.add("spring.datasource.url", () -> url);
             registry.add("spring.datasource.username", () -> user);
             registry.add("spring.datasource.password", () -> pass);
+            registry.add("spring.datasource.hikari.schema", () -> schema);
+            registry.add("spring.flyway.default-schema", () -> schema);
+            registry.add("spring.flyway.schemas", () -> schema);
         }
     }
 
     @AfterAll
-    static void stopContainerIfStarted() {
+    static void releaseTestDatabase() {
         if (postgresContainer != null) {
             postgresContainer.stop();
+        } else if (localSchema != null) {
+            executeLocalSchemaStatement("DROP SCHEMA " + localSchema + " CASCADE");
+            localSchema = null;
         }
     }
 
-    private static void resetLocalSchema(String url, String user, String pass) {
-        try (Connection conn = DriverManager.getConnection(url, user, pass);
+    private static void executeLocalSchemaStatement(String sql) {
+        try (Connection conn = DriverManager.getConnection(
+                     System.getProperty("test.db.url", "jdbc:postgresql://localhost:5432/sc_chungcu_test"),
+                     System.getProperty("test.db.user", "sc_app"),
+                     System.getProperty("test.db.password", "sc_dev_password"));
              Statement st = conn.createStatement()) {
-            st.execute("DROP SCHEMA public CASCADE; CREATE SCHEMA public;");
+            st.execute(sql);
         } catch (SQLException ex) {
-            throw new IllegalStateException("Cannot connect to local test PostgreSQL at " + url, ex);
+            throw new IllegalStateException("Cannot manage the isolated PostgreSQL test schema", ex);
         }
     }
 
