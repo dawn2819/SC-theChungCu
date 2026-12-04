@@ -2,7 +2,18 @@
 
 **Kết quả cần đạt cuối tuần 2** là Duy quẹt thẻ vào rồi ra, mỗi lần nhập PIN và ký riêng. Backend xét quyền ở cả hai lượt. Phúc tìm thấy đúng hai mã sự kiện trên portal. Đằng sở hữu quyết định mở cửa, dữ liệu nhật ký và lịch ghép các phần. [Phân công nhóm](./phanCong.md)
 
-## Bắt đầu từ đâu
+## Công việc của Đằng sau lần ghép ngày 05/12/2026
+
+Mốc tuần 1 đã đạt trên giả lập. Nhóm đã cấp thẻ từ desktop, quẹt vào/ra và tìm đúng hai sự kiện trên portal của Phúc. Mốc tuần 2 còn chờ ca bắt buộc nhập PIN mới ở lượt thứ hai. Dùng hai mã lượt và ca sai PIN trong [biên bản v1](./report_v1.md) làm mốc so sánh khi chạy lại.
+
+| Thứ tự | Đằng phối hợp với ai và làm gì | Bằng chứng để chốt |
+| --- | --- | --- |
+| 1 · Chốt tuần 2 | Đằng dùng cùng phiên bản backend, một CSDL demo và một địa chỉ API cho cả hai giao diện. Duy sửa ô PIN và hiển thị mã lượt. Phúc đối chiếu nhật ký. | Quẹt IN, chuyển sang OUT rồi bấm khi chưa nhập lại PIN phải giữ cửa đóng. Nhập PIN mới cho lượt OUT thì được phép. Hai lượt được phép có hai mã riêng, khớp giữa desktop và portal. |
+| 2 · Nhật ký từ chối và mất mạng | Đằng cùng Duy ghép API gửi bù và biên nhận gửi lại. Phúc bổ sung lọc khoảng giờ, kiểm tra nhật ký. | Một lần sai PIN tạo một dòng DENY. Mất mạng giữ cửa đóng. Khôi phục mạng và gửi bù hai lần chỉ có một dòng. Mất phản hồi sau xác minh phải nhận biên nhận của lượt cũ với `openDoor=false`. |
+| 3 · Quản trị thẻ và mở PIN | Đằng bàn giao API trạng thái thẻ cho Phúc và khóa công khai quản trị dùng chung cho Tấn, Duy. Duy chuyển lệnh tại đúng cổng. Phúc bổ sung màn hình khóa thẻ và theo dõi yêu cầu mở PIN. | P02 khóa/mở có hiệu lực ở lượt quẹt kế tiếp. P03 giữ `PENDING` khi thẻ vắng mặt và chỉ chuyển sang `SUCCEEDED` sau biên nhận hợp lệ. Ghi `requestId` và mã lượt kiểm tra sau mở. |
+| 4 · Diễn tập | Đằng cùng Phúc chạy lại P01–P06 trên bản ghép, ghi commit, môi trường và mã sự kiện. Tấn, Duy ghi riêng kết quả phần cứng nếu có đầu đọc/thẻ. | Biên bản nêu từng ca đạt, còn lỗi hoặc chưa chạy. Với P06 đã đạt trên giả lập, chỉ cần chạy lại sau khi đổi luồng PIN. |
+
+## Kế hoạch khởi đầu và đầu ra đã dùng để tích hợp
 
 | Thứ tự | Đằng làm gì | Đầu ra để chuyển bước |
 | --- | --- | --- |
