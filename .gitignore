@@ -1,0 +1,31 @@
+# Build outputs
+target/
+build/
+out/
+.gradle/
+
+# IDEs
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.settings/
+.classpath
+.project
+
+# Local secrets & keys (never commit private keys or env files)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.jks
+!docs/**
+
+# Logs & OS files
+*.log
+.DS_Store
+Thumbs.db
+pgdata/
