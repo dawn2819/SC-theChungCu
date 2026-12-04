@@ -1,0 +1,1611 @@
+openapi: 3.1.0
+info:
+  title: API thẻ ra vào chung cư
+  version: 1.0.0
+  description: Ký nguyên văn ASCII SC1|challengeId|nonce|cardId|gateId|direction. UUID chữ thường, nonce
+    32 byte Base64url bỏ padding. Backend ký SC1-UNBLOCK|requestId|cardId|targetGateId|sequence bằng khóa
+    quản trị riêng. Thẻ ký SC1-ACK|requestId|cardId|targetGateId|sequence|outcome. Sequence thập phân
+    không có số 0 đứng đầu. Mẫu chữ ký dùng dữ liệu giả và thời gian cố định.
+  x-demo-management-public-key: |
+    -----BEGIN PUBLIC KEY-----
+    MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE5wcuKugXxtjhFxLEe+WpfJqktoyE
+    uef+wBBab8Q9zGMTFwHvJzyFgbLzwqjMLliGu5CcJLphHHB8rA8Xp0fgzg==
+    -----END PUBLIC KEY-----
+servers:
+- url: /api/v1
+  description: Cùng máy chủ HTTPS với portal
+paths:
+  /auth/login:
+    post:
+      operationId: login
+      summary: Đăng nhập quản trị
+      description: Phát token phiên ngẫu nhiên có hạn 8 giờ, lưu giá trị băm.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Login'
+            examples:
+              sample:
+                value:
+                  username: admin-demo
+                  password: <mat-khau-demo>
+      responses:
+        '200':
+          description: Thành công.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+              examples:
+                sample:
+                  value:
+                    accessToken: <token-demo>
+                    tokenType: Bearer
+                    expiresAt: '2026-12-04T10:00:00Z'
+        '400':
+          description: Dữ liệu không hợp lệ.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                error:
+                  value:
+                    code: INVALID_INPUT
+                    message: Dữ liệu không hợp lệ.
+        '401':
+          description: Thiếu hoặc sai thông tin xác thực.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                error:
+                  value:
+                    code: UNAUTHENTICATED
+                    message: Thiếu hoặc sai thông tin xác thực.
+  /cards:
+    post:
+      operationId: issueCard
+      summary: Cấp thẻ và đăng ký khóa
+      description: Trạm quản trị đọc khóa từ thẻ. Ghi thẻ và nhật ký trong một giao dịch. Trùng mã hoặc
+        fingerprint trả 409.
+      security:
+      - AdminBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Issue'
+            examples:
+              sample:
+                value:
+                  cardId: DEMO-CARD-01
+                  algorithm: ECDSA_P256_SHA256
+                  publicKeyPem: |
+                    -----BEGIN PUBLIC KEY-----
+                    MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAERpX/LTobV8C2QHVYzW0HHFsdTKlg
+                    aaO7lsBoVOXIqKmOqKAr1g3Ozo4jvqo1H/iZaraAzEA2AI1WV7UlLtghWQ==
+                    -----END PUBLIC KEY-----
+      responses:
+        '201':
+          description: Thẻ đã cấp.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Card'
+              examples:
+                sample:
+                  value:
+                    cardId: DEMO-CARD-01
+                    algorithm: ECDSA_P256_SHA256
+                    status: ACTIVE
+                    issuedAt: '2026-12-04T02:00:00Z'
+        '400':
+          description: Dữ liệu không hợp lệ.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                error:
+                  value:
+                    code: INVALID_INPUT
+                    message: Dữ liệu không hợp lệ.
+        '401':
+          description: Thiếu hoặc sai thông tin xác thực.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                error:
+                  value:
+                    code: UNAUTHENTICATED
+                    message: Thiếu hoặc sai thông tin xác thực.
+        '403':
+          description: Từ chối quyền truy cập.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                error:
+                  value:
+                    code: FORBIDDEN
+                    message: Từ chối quyền truy cập.
+        '409':
+          description: Trùng định danh hoặc trạng thái xung đột.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                error:
+                  value:
+                    code: CONFLICT
+                    message: Trùng định danh hoặc trạng thái xung đột.
+    get:
+      operationId: listCards
+      summary: Liệt kê thẻ
+      description: Lọc mã thẻ chính xác và trạng thái; sắp xếp theo cardId.
+      security:
+      - AdminBearer: []
+      parameters:
+      - name: cardId
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{1,32}$
+      - name: status
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - ACTIVE
+          - LOCKED
+      - name: page
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          default: 1
+      - name: size
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 20
+      responses:
+        '200':
+          description: Thành công.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CardPage'
+              examples:
+                sample:
+                  value:
+                    items:
+                    - cardId: DEMO-CARD-01
+                      algorithm: ECDSA_P256_SHA256
+                      status: ACTIVE
+                      issuedAt: '2026-12-04T02:00:00Z'
+                    page: 1
+                    size: 20
+                    total: 1
+        '400':
+          description: Dữ liệu không hợp lệ.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                error:
+                  value:
+                    code: INVALID_INPUT
+                    message: Dữ liệu không hợp lệ.
+        '401':
+          description: Thiếu hoặc sai thông tin xác thực.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                error:
+                  value:
+                    code: UNAUTHENTICATED
+                    message: Thiếu hoặc sai thông tin xác thực.
+        '403':
+          description: Từ chối quyền truy cập.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                error:
+                  value:
+                    code: FORBIDDEN
+                    message: Từ chối quyền truy cập.
+  /cards/{cardId}/status:
+    patch:
+      operationId: setStatus
+      summary: Đổi trạng thái quản trị
+      description: Ghi lịch sử quản trị cùng thay đổi. Lượt xác minh kế tiếp dùng trạng thái mới.
+      security:
+      - AdminBearer: []
+      parameters:
+      - name: cardId
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{1,32}$
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Status'
+            examples:
+              sample:
+                value:
+                  status: LOCKED
+      responses:
+        '200':
+          description: Thành công.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Card'
+              examples:
+                sample:
+                  value:
+                    cardId: DEMO-CARD-01
+                    algorithm: ECDSA_P256_SHA256
+                    status: LOCKED
+                    issuedAt: '2026-12-04T02:00:00Z'
+        '400':
+          description: Dữ liệu không hợp lệ.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                error:
+                  value:
+                    code: INVALID_INPUT
+                    message: Dữ liệu không hợp lệ.
+        '401':
+          description: Thiếu hoặc sai thông tin xác thực.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                error:
+                  value:
+                    code: UNAUTHENTICATED
+                    message: Thiếu hoặc sai thông tin xác thực.
+        '403':
+          description: Từ chối quyền truy cập.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                error:
+                  value:
+                    code: FORBIDDEN
+                    message: Từ chối quyền truy cập.
+        '404':
+          description: Không tìm thấy đối tượng.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                error:
+                  value:
+                    code: NOT_FOUND
+                    message: Không tìm thấy đối tượng.
+  /access/challenges:
+    post:
+      operationId: startSwipe
+      summary: Phát thử thách một lần
+      description: Cổng được nhận diện từ X-Gate-Key. Thử thách sống 60 giây. Gọi lại cùng ngữ cảnh khi
+        còn hạn trả cùng thử thách. Thẻ lạ hoặc khóa ghi DENY và trả 403. Xin lại khi hết hạn chốt DENY/CHALLENGE_EXPIRED
+        và trả 409; đổi ngữ cảnh hoặc lượt đã chốt cũng trả 409.
+      security:
+      - GateKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Start'
+            examples:
+              sample:
+                value:
+                  eventId: 95286bc3-09c5-4c93-a695-57bac1e09a29
+                  cardId: DEMO-CARD-01
+                  direction: IN
+      responses:
+        '200':
+          description: Thử thách còn hạn.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Challenge'
+              examples:
+                sample:
+                  value:
+                    eventId: 95286bc3-09c5-4c93-a695-57bac1e09a29
+                    cardId: DEMO-CARD-01
+                    direction: IN
+                    gateId: GATE-01
+                    challengeId: b735bc07-5108-4078-9a88-62c5db39c912
+                    nonce: N0No4k2aVWkmgHgF_iPsll63Nj2H0VmaXCHgc37-vV8
+                    expiresAt: '2026-12-04T02:01:00Z'
+                    payload: SC1|b735bc07-5108-4078-9a88-62c5db39c912|N0No4k2aVWkmgHgF_iPsll63Nj2H0VmaXCHgc37-vV8|DEMO-CARD-01|GATE-01|IN
+        '400':
+          description: Dữ liệu không hợp lệ.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                error:
+                  value:
+                    code: INVALID_INPUT
+                    message: Dữ liệu không hợp lệ.
+        '401':
+          description: Thiếu hoặc sai thông tin xác thực.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                error:
+                  value:
+                    code: UNAUTHENTICATED
+                    message: Thiếu hoặc sai thông tin xác thực.
+        '403':
+          description: Thẻ bị từ chối, backend đã ghi log.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                locked:
+                  value:
+                    code: CARD_LOCKED
+                    message: Thẻ đang khóa.
+                unknown:
+                  value:
+                    code: UNKNOWN_CARD
+                    message: Thẻ chưa cấp.
+        '409':
+          description: Trùng định danh hoặc trạng thái xung đột.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                error:
+                  value:
+                    code: CONFLICT
+                    message: Trùng định danh hoặc trạng thái xung đột.
+        '503':
+          description: Dịch vụ tạm thời chưa thể chốt lượt.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                error:
+                  value:
+                    code: UNAVAILABLE
+                    message: Dịch vụ tạm thời chưa thể chốt lượt.
+  /access/verify:
+    post:
+      operationId: verifySwipe
+      summary: Xác minh chữ ký và chốt quyết định
+      description: Đối chiếu cổng, mã lượt, chữ ký, hạn và trạng thái thẻ tại lúc xét. Ghi quyết định
+        và tiêu thụ thử thách trong cùng giao dịch trước khi trả kết quả. Chỉ phản hồi đầu với openDoor=true
+        cho lượt đang chờ mới được kích cửa. Khi mất phản hồi, gửi lại nguyên yêu cầu. Đổi nội dung của
+        lượt đã chốt trả 409. Cổng khác nhận 403.
+      security:
+      - GateKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Verify'
+            examples:
+              sample:
+                value:
+                  eventId: 95286bc3-09c5-4c93-a695-57bac1e09a29
+                  challengeId: b735bc07-5108-4078-9a88-62c5db39c912
+                  signature: MEYCIQCiCJI1Gg6FOBQ9cYm+LZHWAeXqeUJULxUSyZd2ZpWjyAIhALowzYtDeJ9uger5/37+STh8bCY+iD5xXUZq9Y0EQHCp
+      responses:
+        '200':
+          description: Quyết định nghiệp vụ hoặc biên nhận lặp.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Decision'
+              examples:
+                first:
+                  value:
+                    eventId: 95286bc3-09c5-4c93-a695-57bac1e09a29
+                    result: ALLOW
+                    reasonCode: GRANTED
+                    openDoor: true
+                    duplicate: false
+                retry:
+                  value:
+                    eventId: 95286bc3-09c5-4c93-a695-57bac1e09a29
+                    result: ALLOW
+                    reasonCode: GRANTED
+                    openDoor: false
+                    duplicate: true
+                denied:
+                  value:
+                    eventId: 95286bc3-09c5-4c93-a695-57bac1e09a29
+                    result: DENY
+                    reasonCode: SIGNATURE_INVALID
+                    openDoor: false
+                    duplicate: false
+        '400':
+          description: Dữ liệu không hợp lệ.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                error:
+                  value:
+                    code: INVALID_INPUT
+                    message: Dữ liệu không hợp lệ.
+        '401':
+          description: Thiếu hoặc sai thông tin xác thực.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                error:
+                  value:
+                    code: UNAUTHENTICATED
+                    message: Thiếu hoặc sai thông tin xác thực.
+        '403':
+          description: Từ chối quyền truy cập.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                error:
+                  value:
+                    code: FORBIDDEN
+                    message: Từ chối quyền truy cập.
+        '404':
+          description: Không tìm thấy đối tượng.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                error:
+                  value:
+                    code: NOT_FOUND
+                    message: Không tìm thấy đối tượng.
+        '409':
+          description: Trùng định danh hoặc trạng thái xung đột.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                error:
+                  value:
+                    code: CONFLICT
+                    message: Trùng định danh hoặc trạng thái xung đột.
+        '503':
+          description: Dịch vụ tạm thời chưa thể chốt lượt.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                error:
+                  value:
+                    code: UNAVAILABLE
+                    message: Dịch vụ tạm thời chưa thể chốt lượt.
+  /access/events/sync:
+    post:
+      operationId: syncEvent
+      summary: Đồng bộ một lượt bị từ chối tại cổng
+      description: Suy ra cổng từ khóa thiết bị. Chỉ ghi DENY. Nếu cùng lượt có thử thách, đối chiếu ngữ
+        cảnh rồi kết thúc thử thách. Gửi trùng trả biên nhận, mâu thuẫn trả 409. Nếu đã gửi verify và
+        mất phản hồi, gọi lại verify.
+      security:
+      - GateKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Offline'
+            examples:
+              sample:
+                value:
+                  eventId: e74c931a-8d58-4ea0-a016-29ca549fc87c
+                  cardId: DEMO-CARD-01
+                  direction: OUT
+                  occurredAt: '2026-12-04T02:00:00Z'
+                  reasonCode: NETWORK_OFFLINE
+      responses:
+        '200':
+          description: Thành công.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncReceipt'
+              examples:
+                sample:
+                  value:
+                    eventId: e74c931a-8d58-4ea0-a016-29ca549fc87c
+                    duplicate: false
+                    openDoor: false
+        '400':
+          description: Dữ liệu không hợp lệ.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                error:
+                  value:
+                    code: INVALID_INPUT
+                    message: Dữ liệu không hợp lệ.
+        '401':
+          description: Thiếu hoặc sai thông tin xác thực.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                error:
+                  value:
+                    code: UNAUTHENTICATED
+                    message: Thiếu hoặc sai thông tin xác thực.
+        '403':
+          description: Từ chối quyền truy cập.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                error:
+                  value:
+                    code: FORBIDDEN
+                    message: Từ chối quyền truy cập.
+        '409':
+          description: Trùng định danh hoặc trạng thái xung đột.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                error:
+                  value:
+                    code: CONFLICT
+                    message: Trùng định danh hoặc trạng thái xung đột.
+        '503':
+          description: Dịch vụ tạm thời chưa thể chốt lượt.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                error:
+                  value:
+                    code: UNAVAILABLE
+                    message: Dịch vụ tạm thời chưa thể chốt lượt.
+  /access/events:
+    get:
+      operationId: listEvents
+      summary: Tra nhật ký theo thời điểm quẹt
+      description: Khoảng UTC từ from (bao gồm) đến to (loại trừ). Sắp xếp occurredAt giảm dần rồi eventId
+        giảm dần.
+      security:
+      - AdminBearer: []
+      parameters:
+      - name: cardId
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{1,32}$
+      - name: gateId
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{1,32}$
+      - name: direction
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - IN
+          - OUT
+      - name: result
+        in: query
+        required: false
+        schema:
+          enum:
+          - ALLOW
+          - DENY
+      - name: from
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date-time
+      - name: to
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date-time
+      - name: page
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          default: 1
+      - name: size
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 20
+      responses:
+        '200':
+          description: Thành công.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EventPage'
+              examples:
+                sample:
+                  value:
+                    items:
+                    - eventId: 95286bc3-09c5-4c93-a695-57bac1e09a29
+                      cardId: DEMO-CARD-01
+                      direction: IN
+                      gateId: GATE-01
+                      occurredAt: '2026-12-04T02:00:00Z'
+                      receivedAt: '2026-12-04T02:00:00Z'
+                      source: SERVER
+                      result: ALLOW
+                      reasonCode: GRANTED
+                    page: 1
+                    size: 20
+                    total: 1
+        '400':
+          description: Dữ liệu không hợp lệ.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                error:
+                  value:
+                    code: INVALID_INPUT
+                    message: Dữ liệu không hợp lệ.
+        '401':
+          description: Thiếu hoặc sai thông tin xác thực.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                error:
+                  value:
+                    code: UNAUTHENTICATED
+                    message: Thiếu hoặc sai thông tin xác thực.
+        '403':
+          description: Từ chối quyền truy cập.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                error:
+                  value:
+                    code: FORBIDDEN
+                    message: Từ chối quyền truy cập.
+  /cards/{cardId}/pin-unblock-requests:
+    post:
+      operationId: requestUnblock
+      summary: Tạo yêu cầu mở khóa PIN
+      description: Chỉ một yêu cầu PENDING/thẻ. Tăng sequence bền vững, ký lệnh và chỉ chuyển cho cổng
+        đích.
+      security:
+      - AdminBearer: []
+      parameters:
+      - name: cardId
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{1,32}$
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateUnblock'
+            examples:
+              sample:
+                value:
+                  targetGateId: GATE-01
+      responses:
+        '201':
+          description: Đang chờ thẻ xử lý.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Unblock'
+              examples:
+                sample:
+                  value:
+                    requestId: 992600d8-e667-49ed-a810-5a212f404402
+                    cardId: DEMO-CARD-01
+                    targetGateId: GATE-01
+                    sequence: 1
+                    status: PENDING
+                    requestedAt: '2026-12-04T02:00:00Z'
+        '400':
+          description: Dữ liệu không hợp lệ.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                error:
+                  value:
+                    code: INVALID_INPUT
+                    message: Dữ liệu không hợp lệ.
+        '401':
+          description: Thiếu hoặc sai thông tin xác thực.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                error:
+                  value:
+                    code: UNAUTHENTICATED
+                    message: Thiếu hoặc sai thông tin xác thực.
+        '403':
+          description: Từ chối quyền truy cập.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                error:
+                  value:
+                    code: FORBIDDEN
+                    message: Từ chối quyền truy cập.
+        '404':
+          description: Không tìm thấy đối tượng.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                error:
+                  value:
+                    code: NOT_FOUND
+                    message: Không tìm thấy đối tượng.
+        '409':
+          description: Trùng định danh hoặc trạng thái xung đột.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                error:
+                  value:
+                    code: CONFLICT
+                    message: Trùng định danh hoặc trạng thái xung đột.
+    get:
+      operationId: listUnblocks
+      summary: Tra tiến trình mở khóa PIN
+      description: Danh sách của thẻ, mới nhất trước.
+      security:
+      - AdminBearer: []
+      parameters:
+      - name: cardId
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{1,32}$
+      - name: page
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          default: 1
+      - name: size
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 20
+      responses:
+        '200':
+          description: Thành công.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UnblockPage'
+              examples:
+                sample:
+                  value:
+                    items:
+                    - requestId: 992600d8-e667-49ed-a810-5a212f404402
+                      cardId: DEMO-CARD-01
+                      targetGateId: GATE-01
+                      sequence: 1
+                      status: PENDING
+                      requestedAt: '2026-12-04T02:00:00Z'
+                    page: 1
+                    size: 20
+                    total: 1
+        '400':
+          description: Dữ liệu không hợp lệ.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                error:
+                  value:
+                    code: INVALID_INPUT
+                    message: Dữ liệu không hợp lệ.
+        '401':
+          description: Thiếu hoặc sai thông tin xác thực.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                error:
+                  value:
+                    code: UNAUTHENTICATED
+                    message: Thiếu hoặc sai thông tin xác thực.
+        '403':
+          description: Từ chối quyền truy cập.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                error:
+                  value:
+                    code: FORBIDDEN
+                    message: Từ chối quyền truy cập.
+        '404':
+          description: Không tìm thấy đối tượng.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                error:
+                  value:
+                    code: NOT_FOUND
+                    message: Không tìm thấy đối tượng.
+  /gate/cards/{cardId}/pin-unblock-requests/next:
+    get:
+      operationId: getCommand
+      summary: Lấy lệnh cho đúng thẻ và cổng
+      description: Trả cùng lệnh tới khi có biên nhận. Desktop gửi byte ASCII của command và chữ ký DER
+        xuống thẻ.
+      security:
+      - GateKey: []
+      parameters:
+      - name: cardId
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{1,32}$
+      responses:
+        '200':
+          description: Lệnh mở PIN.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Command'
+              examples:
+                sample:
+                  value:
+                    requestId: 992600d8-e667-49ed-a810-5a212f404402
+                    cardId: DEMO-CARD-01
+                    targetGateId: GATE-01
+                    sequence: 1
+                    status: PENDING
+                    requestedAt: '2026-12-04T02:00:00Z'
+                    command: SC1-UNBLOCK|992600d8-e667-49ed-a810-5a212f404402|DEMO-CARD-01|GATE-01|1
+                    commandSignature: MEUCIB8cb7jUuRokceWr67VzcrWHA7DQNuGnnFe3bus1PX33AiEApHEQjNpCqAaPtYosP3LwtVW+JzSIsflCkpRlSTNw/5E=
+        '204':
+          description: Không có lệnh cho thẻ tại cổng này.
+        '400':
+          description: Dữ liệu không hợp lệ.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                error:
+                  value:
+                    code: INVALID_INPUT
+                    message: Dữ liệu không hợp lệ.
+        '401':
+          description: Thiếu hoặc sai thông tin xác thực.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                error:
+                  value:
+                    code: UNAUTHENTICATED
+                    message: Thiếu hoặc sai thông tin xác thực.
+        '403':
+          description: Từ chối quyền truy cập.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                error:
+                  value:
+                    code: FORBIDDEN
+                    message: Từ chối quyền truy cập.
+  /gate/pin-unblock-requests/{requestId}/ack:
+    post:
+      operationId: ackCommand
+      summary: Xác nhận biên nhận có chữ ký
+      description: Xác minh cổng đích và chữ ký thẻ trên thông điệp ACK. Lỗi đọc thẻ giữ trạng thái PENDING.
+        Retry biên nhận gốc trả lại kết quả, biên nhận mâu thuẫn trả 409.
+      security:
+      - GateKey: []
+      parameters:
+      - name: requestId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+          pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Ack'
+            examples:
+              sample:
+                value:
+                  outcome: SUCCEEDED
+                  receiptSignature: MEUCIQC3lfLOzrvJVg6XqQ4+lVirDLW7DMcbRuHW7TaOuUStSQIgB4FdBMNYCejqZZTgVZAcFV7pmHBFhixSE4bhIfQPA30=
+      responses:
+        '200':
+          description: Thành công.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Unblock'
+              examples:
+                sample:
+                  value:
+                    requestId: 992600d8-e667-49ed-a810-5a212f404402
+                    cardId: DEMO-CARD-01
+                    targetGateId: GATE-01
+                    sequence: 1
+                    status: SUCCEEDED
+                    requestedAt: '2026-12-04T02:00:00Z'
+        '400':
+          description: Dữ liệu không hợp lệ.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                error:
+                  value:
+                    code: INVALID_INPUT
+                    message: Dữ liệu không hợp lệ.
+        '401':
+          description: Thiếu hoặc sai thông tin xác thực.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                error:
+                  value:
+                    code: UNAUTHENTICATED
+                    message: Thiếu hoặc sai thông tin xác thực.
+        '403':
+          description: Từ chối quyền truy cập.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                error:
+                  value:
+                    code: FORBIDDEN
+                    message: Từ chối quyền truy cập.
+        '404':
+          description: Không tìm thấy đối tượng.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                error:
+                  value:
+                    code: NOT_FOUND
+                    message: Không tìm thấy đối tượng.
+        '409':
+          description: Trùng định danh hoặc trạng thái xung đột.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                error:
+                  value:
+                    code: CONFLICT
+                    message: Trùng định danh hoặc trạng thái xung đột.
+components:
+  securitySchemes:
+    AdminBearer:
+      type: http
+      scheme: bearer
+      description: Token phiên quản trị.
+    GateKey:
+      type: apiKey
+      in: header
+      name: X-Gate-Key
+      description: Bí mật được cấp riêng cho thiết bị cổng.
+  schemas:
+    Error:
+      type: object
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+      required:
+      - code
+      - message
+    Login:
+      type: object
+      additionalProperties: false
+      properties:
+        username:
+          type: string
+        password:
+          type: string
+          format: password
+      required:
+      - username
+      - password
+    Session:
+      type: object
+      additionalProperties: false
+      properties:
+        accessToken:
+          type: string
+        tokenType:
+          const: Bearer
+        expiresAt:
+          type: string
+          format: date-time
+      required:
+      - accessToken
+      - tokenType
+      - expiresAt
+    Issue:
+      type: object
+      additionalProperties: false
+      properties:
+        cardId:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{1,32}$
+        algorithm:
+          const: ECDSA_P256_SHA256
+        publicKeyPem:
+          type: string
+          description: Khóa P-256 ở dạng SPKI PEM
+      required:
+      - cardId
+      - algorithm
+      - publicKeyPem
+    Card:
+      type: object
+      additionalProperties: false
+      properties:
+        cardId:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{1,32}$
+        algorithm:
+          const: ECDSA_P256_SHA256
+        status:
+          type: string
+          enum:
+          - ACTIVE
+          - LOCKED
+        issuedAt:
+          type: string
+          format: date-time
+      required:
+      - cardId
+      - algorithm
+      - status
+      - issuedAt
+    CardPage:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Card'
+        page:
+          type: integer
+          minimum: 1
+        size:
+          type: integer
+          minimum: 1
+          maximum: 100
+        total:
+          type: integer
+          minimum: 0
+      required:
+      - items
+      - page
+      - size
+      - total
+    Status:
+      type: object
+      additionalProperties: false
+      properties:
+        status:
+          type: string
+          enum:
+          - ACTIVE
+          - LOCKED
+      required:
+      - status
+    Start:
+      type: object
+      additionalProperties: false
+      properties:
+        eventId:
+          type: string
+          format: uuid
+          pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+        cardId:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{1,32}$
+        direction:
+          type: string
+          enum:
+          - IN
+          - OUT
+      required:
+      - eventId
+      - cardId
+      - direction
+    Challenge:
+      type: object
+      additionalProperties: false
+      properties:
+        eventId:
+          type: string
+          format: uuid
+          pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+        cardId:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{1,32}$
+        direction:
+          type: string
+          enum:
+          - IN
+          - OUT
+        gateId:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{1,32}$
+        challengeId:
+          type: string
+          format: uuid
+          pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+        nonce:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{43}$
+        expiresAt:
+          type: string
+          format: date-time
+        payload:
+          type: string
+          description: Thông điệp ASCII nguyên văn chuyển cho applet.
+      required:
+      - eventId
+      - cardId
+      - direction
+      - gateId
+      - challengeId
+      - nonce
+      - expiresAt
+      - payload
+    Verify:
+      type: object
+      additionalProperties: false
+      properties:
+        eventId:
+          type: string
+          format: uuid
+          pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+        challengeId:
+          type: string
+          format: uuid
+          pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+        signature:
+          type: string
+          contentEncoding: base64
+          description: Chữ ký DER của ECDSA P-256/SHA-256, dùng Base64 chuẩn.
+      required:
+      - eventId
+      - challengeId
+      - signature
+    Decision:
+      type: object
+      additionalProperties: false
+      properties:
+        eventId:
+          type: string
+          format: uuid
+          pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+        result:
+          type: string
+          enum:
+          - ALLOW
+          - DENY
+        reasonCode:
+          type: string
+          enum:
+          - GRANTED
+          - UNKNOWN_CARD
+          - CARD_LOCKED
+          - CHALLENGE_EXPIRED
+          - SIGNATURE_INVALID
+          - CHALLENGE_MISMATCH
+          - PIN_INVALID
+          - PIN_BLOCKED
+          - NETWORK_OFFLINE
+          - CARD_REMOVED
+        duplicate:
+          type: boolean
+        openDoor:
+          type: boolean
+      required:
+      - eventId
+      - result
+      - reasonCode
+      - duplicate
+      - openDoor
+      allOf:
+      - if:
+          properties:
+            result:
+              const: ALLOW
+        then:
+          properties:
+            reasonCode:
+              const: GRANTED
+        else:
+          properties:
+            openDoor:
+              const: false
+            reasonCode:
+              not:
+                const: GRANTED
+      - if:
+          properties:
+            duplicate:
+              const: true
+        then:
+          properties:
+            openDoor:
+              const: false
+    Offline:
+      type: object
+      additionalProperties: false
+      properties:
+        eventId:
+          type: string
+          format: uuid
+          pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+        cardId:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{1,32}$
+        direction:
+          type: string
+          enum:
+          - IN
+          - OUT
+        occurredAt:
+          type: string
+          format: date-time
+        reasonCode:
+          type: string
+          enum:
+          - PIN_INVALID
+          - PIN_BLOCKED
+          - NETWORK_OFFLINE
+          - CARD_REMOVED
+      required:
+      - eventId
+      - cardId
+      - direction
+      - occurredAt
+      - reasonCode
+    SyncReceipt:
+      type: object
+      additionalProperties: false
+      properties:
+        eventId:
+          type: string
+          format: uuid
+          pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+        duplicate:
+          type: boolean
+        openDoor:
+          const: false
+      required:
+      - eventId
+      - duplicate
+      - openDoor
+    Event:
+      type: object
+      additionalProperties: false
+      properties:
+        eventId:
+          type: string
+          format: uuid
+          pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+        cardId:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{1,32}$
+        direction:
+          type: string
+          enum:
+          - IN
+          - OUT
+        gateId:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{1,32}$
+        occurredAt:
+          type: string
+          format: date-time
+        receivedAt:
+          type: string
+          format: date-time
+        source:
+          type: string
+          enum:
+          - SERVER
+          - GATE
+        result:
+          type: string
+          enum:
+          - ALLOW
+          - DENY
+        reasonCode:
+          type: string
+          enum:
+          - GRANTED
+          - UNKNOWN_CARD
+          - CARD_LOCKED
+          - CHALLENGE_EXPIRED
+          - SIGNATURE_INVALID
+          - CHALLENGE_MISMATCH
+          - PIN_INVALID
+          - PIN_BLOCKED
+          - NETWORK_OFFLINE
+          - CARD_REMOVED
+      required:
+      - eventId
+      - cardId
+      - direction
+      - gateId
+      - occurredAt
+      - receivedAt
+      - source
+      - result
+      - reasonCode
+    EventPage:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Event'
+        page:
+          type: integer
+          minimum: 1
+        size:
+          type: integer
+          minimum: 1
+          maximum: 100
+        total:
+          type: integer
+          minimum: 0
+      required:
+      - items
+      - page
+      - size
+      - total
+    CreateUnblock:
+      type: object
+      additionalProperties: false
+      properties:
+        targetGateId:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{1,32}$
+      required:
+      - targetGateId
+    Unblock:
+      type: object
+      additionalProperties: false
+      properties:
+        requestId:
+          type: string
+          format: uuid
+          pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+        cardId:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{1,32}$
+        targetGateId:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{1,32}$
+        sequence:
+          type: integer
+          minimum: 1
+          maximum: 4294967295
+        status:
+          type: string
+          enum:
+          - PENDING
+          - SUCCEEDED
+          - FAILED
+        requestedAt:
+          type: string
+          format: date-time
+      required:
+      - requestId
+      - cardId
+      - targetGateId
+      - sequence
+      - status
+      - requestedAt
+    UnblockPage:
+      type: object
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Unblock'
+        page:
+          type: integer
+          minimum: 1
+        size:
+          type: integer
+          minimum: 1
+          maximum: 100
+        total:
+          type: integer
+          minimum: 0
+      required:
+      - items
+      - page
+      - size
+      - total
+    Command:
+      type: object
+      additionalProperties: false
+      properties:
+        requestId:
+          type: string
+          format: uuid
+          pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
+        cardId:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{1,32}$
+        targetGateId:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{1,32}$
+        sequence:
+          type: integer
+          minimum: 1
+          maximum: 4294967295
+        status:
+          const: PENDING
+        requestedAt:
+          type: string
+          format: date-time
+        command:
+          type: string
+        commandSignature:
+          type: string
+          contentEncoding: base64
+          description: Chữ ký DER của ECDSA P-256/SHA-256, dùng Base64 chuẩn.
+      required:
+      - requestId
+      - cardId
+      - targetGateId
+      - sequence
+      - status
+      - requestedAt
+      - command
+      - commandSignature
+    Ack:
+      type: object
+      additionalProperties: false
+      properties:
+        outcome:
+          type: string
+          enum:
+          - SUCCEEDED
+          - FAILED
+        receiptSignature:
+          type: string
+          contentEncoding: base64
+          description: Chữ ký DER của ECDSA P-256/SHA-256, dùng Base64 chuẩn.
+      required:
+      - outcome
+      - receiptSignature

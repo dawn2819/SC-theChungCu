@@ -15,13 +15,34 @@ Nhóm dự kiến thực hiện trong **4 tuần**. Mục tiêu cuối tuần 2 
 
 ## Luồng tích hợp
 
-1. **Cấp thẻ.** Tấn và Đằng thống nhất định dạng khóa và chọn RSA hoặc ECC sau khi thử trên thiết bị. Qua chức năng cấp phát của quản trị viên, backend gắn khóa công khai với mã thẻ. Hồ sơ lưu trên thẻ gồm đủ `maCD`, `maphong`, `hoten`, `sdt`, `biensoxe`.
+1. **Cấp thẻ.** Tại trạm cấp phát do quản trị viên kiểm soát, applet tạo khóa ECDSA P-256. Duy đọc khóa công khai từ đúng thẻ đang cấp và chuyển cho API của Đằng bằng phiên quản trị. Backend gắn khóa với một `cardId` duy nhất. Hồ sơ lưu trên thẻ gồm đủ `maCD`, `maphong`, `hoten`, `sdt`, `biensoxe`. `cardId` là mã kỹ thuật của thẻ, tách khỏi mã cư dân `maCD`.
 2. **Quẹt tại cổng.** Desktop nhận thử thách dùng một lần từ backend và yêu cầu PIN cho từng lượt. Khi PIN đúng, thẻ ký dữ liệu gồm thử thách, mã thẻ, mã cổng và chiều vào/ra. Quyền ký của lần nhập PIN đó kết thúc ngay sau khi ký.
 3. **Xét quyền và ghi nhật ký.** Backend xác minh chữ ký bằng khóa đã đăng ký, kiểm tra hạn dùng của thử thách, chặn dùng lại và kiểm tra thẻ còn hoạt động. Desktop chỉ mở cửa sau khi nhận quyết định cho phép. Mỗi sự kiện có mã riêng, mã thẻ, thời điểm, cổng, chiều, kết quả và lý do từ chối nếu có. Khi mất kết nối, cửa giữ đóng và desktop lưu sự kiện để gửi lại.
 4. **Đổi PIN và sửa hồ sơ.** Sau khi xác thực PIN cũ, applet dẫn xuất khóa từ PIN mới và mã hóa lại hồ sơ. PIN và bản mã mới phải được cập nhật cùng nhau để rút thẻ giữa chừng vẫn đọc được hồ sơ bằng trạng thái hợp lệ trước hoặc sau khi đổi.
 5. **Khóa và mở khóa.** Khóa quản trị trên portal có hiệu lực tại backend ngay từ lượt xét quyền tiếp theo. Bộ đếm sai PIN nằm trên thẻ và tồn tại sau khi rút/cắm. Để mở khóa do sai PIN, quản trị viên tạo yêu cầu trên portal, desktop chuyển lệnh quản trị đã xác thực khi thẻ có mặt. Portal chỉ xác nhận hoàn tất sau khi thẻ phản hồi thành công.
 
 ## Tiến độ 4 tuần
+
+### Quyết định kỹ thuật của bản demo
+
+| Phần | Quyết định nhóm áp dụng |
+| --- | --- |
+| Thẻ và desktop | Java Card Classic cho applet, JavaFX cho desktop, PC/SC qua `javax.smartcardio` cho đầu đọc. Tấn và Duy kiểm tra khả năng của thẻ ngay ngày đầu. Dùng giả lập để tiếp tục tích hợp nếu thiếu phần cứng và ghi rõ môi trường đã nghiệm thu. |
+| PIN và hồ sơ | PIN 6 chữ số, khóa sau 3 lần sai liên tiếp. Hồ sơ dùng UTF-8, AES-128-GCM, salt riêng cho mỗi thẻ và khóa dẫn xuất từ PIN có kết hợp bí mật nội bộ của thẻ. Tấn bàn giao quy cách lệnh, lưu dữ liệu và đổi PIN nguyên tử theo [giao tiếp thẻ](./docs/giaoTiepThe.md). |
+| Bằng chứng quẹt thẻ | Backend cấp thử thách 60 giây, nonce ngẫu nhiên 32 byte. Thẻ ký đúng chuỗi byte quy định bằng ECDSA P-256/SHA-256. Desktop chuyển chữ ký DER dưới dạng Base64. Backend dùng khóa SPKI PEM đã đăng ký. Mỗi lượt có UUID riêng và chỉ cho phép một lần mở. |
+| Backend và CSDL | Đằng dùng Java 17, Spring Boot 3 và PostgreSQL. API JSON qua HTTPS dưới `/api/v1`. Desktop xác thực thiết bị bằng `X-Gate-Key`; portal và chế độ cấp phát dùng phiên quản trị Bearer. Thời điểm trao đổi dùng UTC. [Đặc tả OpenAPI](./docs/openapi.yaml) · [Lược đồ CSDL](./docs/luocDoCSDL.md) |
+| Portal | Phúc dùng React và TypeScript, hiển thị giờ Việt Nam. Tra cứu log theo mã thẻ, thời gian, chiều và kết quả. Trên giao diện, trạng thái khóa quản trị và tiến trình mở khóa PIN là hai thông tin riêng. |
+
+### Bàn giao giữa bốn người
+
+| Người giao | Việc đầu tiên | Ai nhận và dùng thế nào | Bằng chứng để ghép |
+| --- | --- | --- | --- |
+| **Tấn** | Cài applet trên thẻ thử/giả lập, xuất khóa công khai và ký một thử thách mẫu sau khi nhập PIN. Hoàn thiện APDU cho hồ sơ, đổi PIN và mở khóa quản trị. | Đằng nhận khóa, byte thông điệp và chữ ký để kiểm tra. Duy nhận AID, bảng lệnh, mã lỗi, số lần thử còn lại và cách đọc phản hồi. | Đằng xác minh được chữ ký mẫu. Duy gọi được lệnh qua đầu đọc; hai lần ký liên tiếp phải cần hai lần xác thực PIN. |
+| **Duy** | Kết nối đầu đọc, lấy mã thẻ, tạo mã lượt và dựng luồng vào/ra. Làm hai chế độ cho cổng và cấp thẻ quản trị. | Tấn nhận kết quả chạy APDU. Đằng nhận yêu cầu thử từ desktop. Phúc nhận mã lượt để đối chiếu trên portal. | Demo một lượt mỗi chiều. Rút thẻ giữa chừng, mất mạng hoặc nhận biên nhận trùng đều không kích cửa thêm. |
+| **Đằng** | Dùng OpenAPI và lược đồ làm đầu vào cho migration, xác thực cổng/quản trị, cấp thẻ, phát thử thách, xét quyền, ghi log và API portal. | Duy nhận ví dụ gửi/nhận và điều kiện mở cửa. Phúc nhận API quản trị, quy ước phân trang, lọc và mã lý do. Tấn nhận định dạng ký lệnh mở PIN. | Truy được cùng một mã lượt từ desktop đến CSDL và portal; hai yêu cầu đồng thời chỉ có tối đa một quyết định cho phép mở. [Kế hoạch thực hiện của Đằng](./keHoachVuVanDang.md) |
+| **Phúc** | Dựng màn hình bằng ví dụ OpenAPI, chuẩn bị bộ lọc và danh sách ca thử trước khi API chạy. | Đằng nhận phản hồi khi ví dụ/schema thiếu dữ liệu. Duy nhận kết quả đối chiếu từng lượt tại cổng. | Trên cùng mã thẻ, chứng minh khóa quản trị có hiệu lực ở lượt xét tiếp theo, còn yêu cầu mở PIN chỉ hoàn tất sau biên nhận của thẻ. |
+
+### Mốc chạy thử
 
 | Tuần | Việc phối hợp | Mốc bàn giao |
 | --- | --- | --- |
