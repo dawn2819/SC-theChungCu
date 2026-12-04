@@ -40,6 +40,11 @@ $src = Join-Path $work 'jcardsim'
 git clone -q https://github.com/licel/jcardsim.git $src
 git -C $src checkout -q $jcardsimCommit
 
+# Va bo sinh so ngau nhien: ban goc khong co hat giong nen moi the gia lap trung khoa
+# va chu ky ECDSA lo khoa rieng. Xem tools\patch\SecureRandomNullProvider.java.
+Copy-Item -Force (Join-Path $PSScriptRoot 'patch\SecureRandomNullProvider.java') `
+    (Join-Path $src 'src\main\java\com\licel\jcardsim\crypto\SecureRandomNullProvider.java')
+
 $depJars = (Get-ChildItem (Join-Path $work 'deps') -Filter *.jar | ForEach-Object FullName) -join ';'
 $cp = "$api;$depJars"
 $classes = Join-Path $work 'classes'
@@ -73,8 +78,11 @@ Remove-Item -Force META-INF\*.SF, META-INF\*.DSA, META-INF\*.RSA, META-INF\MANIF
 Remove-Item -Recurse -Force META-INF\versions -ErrorAction SilentlyContinue
 Pop-Location
 
-New-Item -ItemType Directory -Force (Split-Path -Parent $out) | Out-Null
-if (Test-Path $out) { Remove-Item -Force $out }
-jar cf $out -C $classes .
+# Dong goi trong thu muc tam (duong dan ASCII) roi moi chep sang: cong cu jar loi voi
+# ky tu tieng Viet trong duong dan khi chay tu Windows PowerShell 5.1.
+$tmpJar = Join-Path $work 'jcardsim-3.0.5.jar'
+jar cf $tmpJar -C $classes .
 if ($LASTEXITCODE -ne 0) { throw 'Dong goi jar that bai' }
+New-Item -ItemType Directory -Force (Split-Path -Parent $out) | Out-Null
+Copy-Item -Force $tmpJar $out
 Write-Host "Xong: $out"

@@ -16,7 +16,11 @@ Cần JDK 17 trở lên và git. jCardSim 2.2.2 không có ECDSA-SHA256 và đư
 powershell -ExecutionPolicy Bypass -File tools\build-jcardsim.ps1
 ```
 
-Script này tải Java Card API 3.0.5 từ kho [oracle_javacard_sdks](https://github.com/martinpaljak/oracle_javacard_sdks) và các thư viện từ Maven Central. Sau đó nó biên dịch jCardSim ở một commit cố định rồi gộp thành `lib/jcardsim-3.0.5.jar`.
+Script này tải Java Card API 3.0.5 từ kho [oracle_javacard_sdks](https://github.com/martinpaljak/oracle_javacard_sdks) và các thư viện từ Maven Central. Sau đó nó biên dịch jCardSim ở một commit cố định rồi gộp thành `lib/jcardsim-3.0.5.jar`. Tệp jar không được đưa lên git, mỗi máy tự dựng.
+
+**Bản vá bộ sinh số ngẫu nhiên.** jCardSim gốc dùng một bộ sinh SHA1 không có hạt giống cho cả sinh khóa lẫn ký ECDSA. Hậu quả là mọi thẻ giả lập trùng khóa riêng (backend sẽ chặn thẻ thứ hai vì trùng fingerprint), và mọi chữ ký dùng `k` bằng khóa riêng nên lộ khóa. Script chép [tools/patch/SecureRandomNullProvider.java](tools/patch/SecureRandomNullProvider.java) đè lên mã nguồn để dùng `SecureRandom` của JVM. Ca kiểm thử *Mỗi thẻ có khóa riêng* sẽ báo lỗi nếu jar chưa được vá. Thẻ thật dùng bộ sinh ngẫu nhiên phần cứng nên không bị lỗi này.
+
+Nếu đường dẫn thư mục có dấu tiếng Việt (ví dụ `T:\Thẻ Thông Minh`), Java trên Windows không mở được tệp theo đường dẫn tuyệt đối. Các tệp `.bat` dùng đường dẫn tương đối nên vẫn chạy được khi mở từ thư mục `applet`.
 
 | Lệnh | Việc |
 | --- | --- |
@@ -96,6 +100,8 @@ PIN sai định dạng (`6700`, `6A80`) không bị trừ lượt thử.
 
 ## Ca kiểm thử (`test.bat`)
 
+Kết quả hiện tại trên jCardSim 3.0.5 đã vá: **235 kiểm tra đạt, 0 lỗi**.
+
 | Nhóm | Kiểm tra |
 | --- | --- |
 | Thẻ mới và cá nhân hóa | GET_INFO; GET_PUBLIC_KEY 65 byte bọc được thành SPKI; sai P1/P2/INS/CLA |
@@ -106,6 +112,7 @@ PIN sai định dạng (`6700`, `6A80`) không bị trừ lượt thử.
 | Hồ sơ | Tên tiếng Việt, biển số rỗng, hồ sơ 185 byte; 13 kiểu hồ sơ sai đều bị từ chối và giữ nguyên hồ sơ cũ |
 | Nghiệm thu | Sửa biển số → đổi PIN → rút/cắm → PIN cũ bị từ chối, PIN mới đọc đủ 5 trường |
 | Mở khóa PIN | Biên nhận xác minh được bằng khóa của thẻ; gửi lại trả đúng biên nhận cũ; số thứ tự cũ, sai chữ ký, sai thẻ, số sai định dạng bị từ chối; số tối đa 4294967295 |
+| Ngẫu nhiên | Hai thẻ có khóa khác nhau; hai chữ ký cùng thông điệp khác nhau; `r` khác tọa độ X của khóa công khai |
 | Mật mã | HMAC, PBKDF2 (1 đến 10.000 vòng) và AES-GCM (nhiều độ dài AAD và dữ liệu, kể cả rỗng) khớp `javax.crypto`; sửa một byte thì giải mã bị từ chối |
 
 ## Việc còn lại

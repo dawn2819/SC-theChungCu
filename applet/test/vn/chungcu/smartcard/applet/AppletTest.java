@@ -61,10 +61,39 @@ public final class AppletTest {
         unblockPin();
         unblockRejections();
         cryptoMatchesJdk();
+        randomness();
         timing();
     }
 
     // ------------------------------------------------------------------ Ca kiểm thử
+
+    /**
+     * jCardSim gốc dùng bộ sinh số không có hạt giống: mọi thẻ trùng khóa và chữ ký dùng k = khóa riêng.
+     * Ca này bắt lỗi đó nếu ai dùng jCardSim chưa vá (tools/patch).
+     */
+    private void randomness() {
+        begin("Mỗi thẻ có khóa riêng; chữ ký dùng số ngẫu nhiên mới, không lộ khóa");
+        TestCard a = personalized();
+        TestCard b = personalized();
+        byte[] pa = a.send(0x11, 0, (byte[]) null).getData();
+        byte[] pb = b.send(0x11, 0, (byte[]) null).getData();
+        check("hai thẻ có khóa công khai khác nhau", !Arrays.equals(pa, pb));
+
+        String payload = swipe(CARD_ID, GATE, "IN");
+        a.verifyPin(1, PIN);
+        byte[] s1 = a.send(0x40, 0, payload).getData();
+        a.verifyPin(1, PIN);
+        byte[] s2 = a.send(0x40, 0, payload).getData();
+        check("hai chữ ký cùng thông điệp khác nhau", !Arrays.equals(s1, s2));
+        check("r của chữ ký khác tọa độ X của khóa công khai", !Arrays.equals(derR(s1), Arrays.copyOfRange(pa, 1, 33)));
+    }
+
+    /** Lấy r (32 byte, bỏ byte 00 đầu nếu có) từ chữ ký DER SEQUENCE { INTEGER r, INTEGER s }. */
+    private static byte[] derR(byte[] der) {
+        int len = der[3] & 0xFF;
+        byte[] r = Arrays.copyOfRange(der, 4, 4 + len);
+        return r.length > 32 ? Arrays.copyOfRange(r, r.length - 32, r.length) : r;
+    }
 
     private void newCard() {
         begin("Thẻ mới: GET_INFO trả 01 00 00 00, các lệnh khác báo 6985");
@@ -97,9 +126,9 @@ public final class AppletTest {
         check("khóa bọc được thành SPKI P-256", parsesAsSpki(r.getData()));
 
         expectSw(card.send(0x10, 1, (byte[]) null), 0x6A86);
-        expectSw(new ResponseAPDU(card.sim.transmitCommand(new CommandAPDU(0x80, 0x10, 0, 1, 256))), 0x6A86);
+        expectSw(card.sim.transmitCommand(new CommandAPDU(0x80, 0x10, 0, 1, 256)), 0x6A86);
         expectSw(card.send(0x7F, 0, (byte[]) null), 0x6D00);
-        expectSw(new ResponseAPDU(card.sim.transmitCommand(new CommandAPDU(0x90, 0x10, 0, 0, 256))), 0x6E00);
+        expectSw(card.sim.transmitCommand(new CommandAPDU(0x90, 0x10, 0, 0, 256)), 0x6E00);
     }
 
     private void signOncePerPin() {
@@ -439,7 +468,8 @@ public final class AppletTest {
             check("PBKDF2 " + iterations + " vòng", Arrays.equals(got, pbkdf2Reference(pw, salt, iterations)));
         }
 
-        int[][] cases = {{0, 0}, {0, 1}, {24, 15}, {24, 16}, {24, 17}, {44, 185}, {20, 33}, {16, 64}};
+        // Mỗi lệnh thăm dò phải vừa 254 byte dữ liệu (jCardSim trả 6F00 với Lc = 255 kèm Le).
+        int[][] cases = {{0, 0}, {0, 1}, {24, 15}, {24, 16}, {24, 17}, {44, 165}, {24, 185}, {20, 33}, {16, 64}};
         for (int[] c : cases) {
             byte[] key = random(16);
             byte[] iv = random(12);
