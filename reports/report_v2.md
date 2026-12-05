@@ -1,20 +1,22 @@
 # Báo cáo v2 — Tiến độ, review mã và hướng dẫn demo
 
-Ngày kiểm tra **05/12/2026**, giờ Việt Nam. Bản mã hợp nhất trước khi thêm báo cáo là **53efd54**. Hệ thống đã trình diễn được cấp thẻ giả lập, quẹt vào/ra, lưu PostgreSQL và tra cứu trên portal. Luồng khóa PIN rồi mở lại bằng lệnh backend cũng đã chạy qua trình tích hợp. **Mốc tuần 2 còn chờ sửa việc bắt buộc người dùng nhập PIN riêng cho từng lượt.** Demo phần cứng và toàn bộ luồng quản trị trên giao diện còn thiếu.
+**Cập nhật lúc 12:21 ngày 05/12/2026 (UTC+7).** Nhóm đã ghép đủ mã của bốn thành viên. Người trình diễn có thể cấp thẻ giả lập, quẹt vào và ra trên desktop, rồi tra đúng hai lượt trên portal. Phần mở PIN đã chạy xuyên suốt qua trình tích hợp. Mốc tuần 2 còn chờ desktop yêu cầu người dùng nhập lại PIN ở từng lượt. Việc nghiệm thu đầu đọc, thẻ thật và khóa điện vẫn còn mở.
 
-## 1. Tiến độ Git và kết quả hợp nhất
+**Demo trên máy đang dùng** có portal tại [localhost:5001](http://localhost:5001), ô API Base URL trên desktop dùng `http://localhost:5000/api/v1`, và PostgreSQL trong container `sc-demo-ready` dùng cổng 5002. Mục 5 hướng dẫn dựng một môi trường riêng khi cần chạy lại từ đầu.
 
-Đã fetch từ GitHub và đối chiếu cả 5 nhánh. Bảng ghi commit nguồn trước khi hợp nhất vào main.
+## 1. Trạng thái các nhánh trên GitHub
 
-| Nhánh | Commit nguồn | Phần bàn giao và kết quả |
-| --- | --- | --- |
-| main | 35716e0 | Bản tổng hợp v1 đã có applet, backend, desktop, portal phần đầu và báo cáo v1. |
-| tv/vu-van-dang | 40a5ec8 | Thêm API khóa công khai quản trị, dẫn xuất public key từ private key cấu hình, thử mở PIN xuyên applet/backend. Đã ghép bằng 267179f. |
-| tv/nguyen-dinh-tan | d2742c4 | Thêm SimulatedCard nhận khóa quản trị, công cụ sinh khóa dùng chung và kiểm thử tương ứng. Đã ghép bằng f405ad6. |
-| tv/ta-duc-phuc | 7799e91 | Thêm danh sách thẻ, lọc trạng thái, lọc nhật ký theo thời gian và cấu hình đích API bằng biến môi trường. Đã ghép bằng 53efd54. |
-| tv/ha-phuong-duy | 65609b6 | Desktop Swing đã vào main từ PR #3. Chưa có commit mới để xử lý các phát hiện v1. |
+Sau khi fetch, main cục bộ và main trên GitHub cùng ở `c9288b3`. So với bản đã nghiệm thu `53efd54`, commit này chỉ thêm báo cáo. Đã đếm commit có trên từng nhánh thành viên mà main còn thiếu bằng `git rev-list --count main..origin/tv/<tên-nhánh>`.
 
-Merge portal gặp xung đột add/add do lần trước portal được đưa vào main bằng cherry-pick. Đã đối chiếu và dùng toàn bộ cây portal tại 7799e91, giữ các bổ sung mới của Phúc. Cả bốn commit nguồn đều nằm trong lịch sử bản hợp nhất. Thay đổi nghiệp vụ trong lần này đến từ các nhánh thành viên. Các lỗi review dưới đây được ghi thành đầu việc.
+| Nhánh | Commit khi kiểm tra | Commit main còn thiếu | Phần đã ghép |
+| --- | --- | ---: | --- |
+| main | c9288b3 | — | Chứa bản demo v2 và biên bản kiểm thử. |
+| tv/vu-van-dang | 40a5ec8 | 0 | API khóa công khai quản trị và kịch bản mở PIN xuyên applet/backend, ghép tại 267179f. |
+| tv/nguyen-dinh-tan | d2742c4 | 0 | Thẻ giả lập nhận khóa quản trị dùng chung, công cụ sinh khóa và kiểm thử, ghép tại f405ad6. |
+| tv/ta-duc-phuc | 7799e91 | 0 | Danh sách thẻ, lọc theo trạng thái và khoảng giờ, cấu hình địa chỉ backend, ghép tại 53efd54. |
+| tv/ha-phuong-duy | 65609b6 | 0 | Desktop Swing cấp thẻ và quẹt qua API, ghép qua PR #3 tại 4e8a15c. |
+
+Cả bốn nhánh đều đã nằm trong lịch sử main nên lần rà soát này chỉ cần cập nhật tài liệu. Kết quả kiểm thử ở mục 3 thuộc lần nghiệm thu trên đúng phiên bản mã ứng dụng này.
 
 [Kho GitHub](https://github.com/dawn2819/SC-theChungCu) · [Báo cáo v1](../report_v1.md)
 
@@ -233,7 +235,7 @@ Invoke-RestMethod "$api/cards/$cardId/status" -Method Patch -Headers $auth -Cont
 | Mở PIN trả 6982 | Kiểm tra khóa công khai lúc cá nhân hóa. Desktop hiện vẫn có R3. Dùng trình tích hợp để trình diễn luồng đã ghép. |
 | UI desktop đứng khi mạng chậm | Chờ timeout hoặc khôi phục kết nối. R5 cần xử lý tác vụ nền. |
 
-Kết thúc demo bằng Ctrl+C trong cửa sổ backend và portal, đóng desktop, rồi chạy docker stop sc-demo-v2. Volume sc_demo_v2_data giữ lại dữ liệu cho buổi sau. Các container và dịch vụ dùng để kiểm tra v2 đã được dừng sau review.
+Kết thúc demo bằng Ctrl+C trong cửa sổ backend và portal, đóng desktop, rồi chạy docker stop sc-demo-v2. Volume sc_demo_v2_data giữ lại dữ liệu cho buổi sau. Container kiểm thử của lần nghiệm thu v2 đã được thu hồi. Container sc-demo-ready phục vụ buổi demo trên cổng 5002.
 
 ## 8. Việc lead cần chốt tiếp theo
 
