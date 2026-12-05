@@ -1,11 +1,15 @@
 package vn.chungcu.desktop;
 
+import java.io.IOException;
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Base64;
+import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -28,6 +32,15 @@ public class BackendApiClient {
         boolean duplicate,
         boolean openDoor,
         String rawJson
+    ) {}
+
+    public record PinUnblockTask(
+        String requestId,
+        String cardId,
+        String targetGateId,
+        String command,
+        String signatureBase64,
+        String apduPayloadBase64
     ) {}
 
     private final HttpClient http = HttpClient.newBuilder()
@@ -65,6 +78,20 @@ public class BackendApiClient {
         return postJson("cards", Map.of("Authorization", "Bearer " + adminToken), body, 201);
     }
 
+    public String getManagementPublicKeyPem() throws Exception {
+        Map<String, String> headers = hasAdminToken()
+                ? Map.of("Authorization", "Bearer " + adminToken)
+                : Map.of();
+        String resp = getJson("cards/management-public-key", headers);
+        if (resp == null || resp.isBlank()) {
+            throw new RuntimeException("Backend không trả về khóa công khai quản trị.");
+        }
+        if (resp.trim().startsWith("-----BEGIN")) {
+            return resp.trim();
+        }
+        return extractString(resp, "publicKeyPem");
+    }
+
     public ChallengeResult requestChallenge(String gateKey, String eventId, String cardId, String direction) throws Exception {
         String body = String.format(
             "{\"eventId\":\"%s\",\"cardId\":\"%s\",\"direction\":\"%s\"}",
@@ -90,11 +117,67 @@ public class BackendApiClient {
         );
         String resp = postJson("access/verify", Map.of("X-Gate-Key", gateKey), body, 200);
 
+        String respEventId = extractOptionalString(resp, "eventId");
+        String resolvedEventId = (respEventId != null && !respEventId.isBlank()) ? respEventId : eventId;
         String result = extractString(resp, "result");
         String reasonCode = extractOptionalString(resp, "reasonCode");
         boolean duplicate = extractBoolean(resp, "duplicate");
         boolean openDoor = extractBoolean(resp, "openDoor");
-        return new VerifyResult(eventId, result, reasonCode != null ? reasonCode : "", duplicate, openDoor, resp);
+        return new VerifyResult(resolvedEventId, result, reasonCode != null ? reasonCode : "", duplicate, openDoor, resp);
+    }
+
+    public String syncOfflineEvents(String gateKey, List<OfflineSyncManager.OfflineAccessEvent> events) throws Exception {
+        StringBuilder sb = new StringBuilder("{\"events\":[");
+        for (int i = 0; i < events.size(); i++) {
+            OfflineSyncManager.OfflineAccessEvent ev = events.get(i);
+            if (i > 0) sb.append(",");
+            sb.append(String.format(
+                "{\"eventId\":\"%s\",\"cardId\":\"%s\",\"direction\":\"%s\",\"reasonCode\":\"%s\",\"occurredAt\":\"%s\"}",
+                escapeJson(ev.eventId()),
+                escapeJson(ev.cardId()),
+                escapeJson(ev.direction()),
+                escapeJson(ev.reasonCode()),
+                escapeJson(ev.occurredAt())
+            ));
+        }
+        sb.append("]}");
+        return postJson("access/events/sync", Map.of("X-Gate-Key", gateKey), sb.toString(), 200);
+    }
+
+    public PinUnblockTask fetchNextPinUnblockRequest(String gateKey, String cardId) throws Exception {
+        String encodedCardId = URLEncoder.encode(cardId, StandardCharsets.UTF_8);
+        String path = "gate/cards/" + encodedCardId + "/pin-unblock-requests/next";
+        String resp = getJson(path, Map.of("X-Gate-Key", gateKey));
+        if (resp == null || resp.isBlank()) {
+            return null;
+        }
+        String requestId = extractOptionalString(resp, "requestId");
+        if (requestId == null || requestId.isBlank()) {
+            return null;
+        }
+        String targetGateId = extractOptionalString(resp, "targetGateId");
+        String command = extractOptionalString(resp, "command");
+        String signature = extractOptionalString(resp, "signature");
+        String apduPayloadB64 = extractOptionalString(resp, "apduPayloadBase64");
+        return new PinUnblockTask(requestId, cardId, targetGateId, command, signature, apduPayloadB64);
+    }
+
+    public String ackPinUnblockRequest(String gateKey, String requestId, byte[] receiptSignature) throws Exception {
+        String encodedReqId = URLEncoder.encode(requestId, StandardCharsets.UTF_8);
+        String sigB64 = Base64.getEncoder().encodeToString(receiptSignature);
+        String body = String.format("{\"receiptSignature\":\"%s\"}", escapeJson(sigB64));
+        return postJson("gate/pin-unblock-requests/" + encodedReqId + "/ack", Map.of("X-Gate-Key", gateKey), body, 200);
+    }
+
+    public static boolean isNetworkException(Throwable t) {
+        Throwable cur = t;
+        while (cur != null) {
+            if (cur instanceof IOException) {
+                return true;
+            }
+            cur = cur.getCause();
+        }
+        return false;
     }
 
     private String postJson(String path, Map<String, String> headers, String jsonBody, int expectedStatus) throws Exception {
@@ -108,6 +191,24 @@ public class BackendApiClient {
         HttpResponse<String> response = http.send(req.build(), HttpResponse.BodyHandlers.ofString());
         if (response.statusCode() != expectedStatus) {
             throw new RuntimeException("API " + path + " trả về HTTP " + response.statusCode() + ": " + response.body());
+        }
+        return response.body();
+    }
+
+    private String getJson(String path, Map<String, String> headers) throws Exception {
+        URI target = URI.create(baseUrl + "/").resolve(path);
+        HttpRequest.Builder req = HttpRequest.newBuilder(target)
+                .timeout(Duration.ofSeconds(15))
+                .header("Accept", "application/json")
+                .GET();
+        headers.forEach(req::header);
+
+        HttpResponse<String> response = http.send(req.build(), HttpResponse.BodyHandlers.ofString());
+        if (response.statusCode() == 204 || response.statusCode() == 404) {
+            return null;
+        }
+        if (response.statusCode() != 200) {
+            throw new RuntimeException("API GET " + path + " trả về HTTP " + response.statusCode() + ": " + response.body());
         }
         return response.body();
     }

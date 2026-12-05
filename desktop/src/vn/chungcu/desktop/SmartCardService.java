@@ -8,6 +8,39 @@ import java.util.Base64;
 import java.util.HexFormat;
 
 public class SmartCardService {
+    public enum ErrorCode {
+        PIN_INVALID,
+        PIN_BLOCKED,
+        CARD_REMOVED,
+        AUTH_REQUIRED,
+        NOT_PROVISIONED,
+        BAD_DATA,
+        APDU_ERROR
+    }
+
+    public static class CardException extends Exception {
+        private final ErrorCode errorCode;
+        private final int triesRemaining;
+
+        public CardException(ErrorCode errorCode, String message) {
+            this(errorCode, -1, message);
+        }
+
+        public CardException(ErrorCode errorCode, int triesRemaining, String message) {
+            super(message);
+            this.errorCode = errorCode;
+            this.triesRemaining = triesRemaining;
+        }
+
+        public ErrorCode getErrorCode() {
+            return errorCode;
+        }
+
+        public int getTriesRemaining() {
+            return triesRemaining;
+        }
+    }
+
     public record CardInfo(
         int protocolVersion,
         boolean provisioned,
@@ -37,7 +70,7 @@ public class SmartCardService {
         this.transport = transport;
     }
 
-    public CardInfo getInfo() throws Exception {
+    public CardInfo getInfo() throws CardException {
         byte[] data = sendApdu(0x10, 0x00, null, "Đọc thông tin thẻ");
         int version = data[0] & 0xFF;
         boolean provisioned = (data[1] & 0xFF) == 0x01;
@@ -47,10 +80,11 @@ public class SmartCardService {
         return new CardInfo(version, provisioned, triesRemaining, cardId);
     }
 
-    public String getPublicKeyPem() throws Exception {
+    public String getPublicKeyPem() throws CardException {
         byte[] point = sendApdu(0x11, 0x00, null, "Đọc khóa công khai");
         if (point.length != 65 || point[0] != 0x04) {
-            throw new RuntimeException("Điểm khóa công khai SEC1 không hợp lệ (độ dài " + point.length + ").");
+            throw new CardException(ErrorCode.APDU_ERROR,
+                    "Điểm khóa công khai SEC1 không hợp lệ (độ dài " + point.length + ").");
         }
         byte[] spkiDer = new byte[SPKI_P256_PREFIX.length + point.length];
         System.arraycopy(SPKI_P256_PREFIX, 0, spkiDer, 0, SPKI_P256_PREFIX.length);
@@ -61,35 +95,51 @@ public class SmartCardService {
         return "-----BEGIN PUBLIC KEY-----\n" + body + "\n-----END PUBLIC KEY-----";
     }
 
-    public byte[] signAccess(String pin, String asciiPayload) throws Exception {
+    public byte[] signAccess(String pin, String asciiPayload) throws CardException {
         verifyPin(PURPOSE_SIGN, pin);
         return sendApdu(0x40, 0x00, asciiPayload.getBytes(StandardCharsets.US_ASCII), "Ký dữ liệu quẹt thẻ");
     }
 
-    public ResidentProfile readProfile(String pin) throws Exception {
+    public ResidentProfile readProfile(String pin) throws CardException {
         verifyPin(PURPOSE_READ_PROFILE, pin);
         byte[] data = sendApdu(0x30, 0x00, null, "Đọc hồ sơ cư dân");
         return decodeProfile(data);
     }
 
-    public void writeProfile(String pin, ResidentProfile profile) throws Exception {
+    public void writeProfile(String pin, ResidentProfile profile) throws CardException {
         byte[] encoded = encodeProfile(profile);
         verifyPin(PURPOSE_WRITE_PROFILE, pin);
         sendApdu(0x31, 0x00, encoded, "Ghi hồ sơ cư dân");
     }
 
-    public void changePin(String oldPin, String newPin) throws Exception {
+    public void changePin(String oldPin, String newPin) throws CardException {
         validatePinFormat(newPin, "PIN mới");
         verifyPin(PURPOSE_CHANGE_PIN, oldPin);
         sendApdu(0x21, 0x00, newPin.getBytes(StandardCharsets.US_ASCII), "Đổi mã PIN");
     }
 
-    private void verifyPin(int purpose, String pin) throws Exception {
+    /**
+     * Gửi lệnh mở khóa PIN quản trị (INS 0x50): [1 byte len | command ASCII | chữ ký DER]
+     * Trả về chữ ký biên nhận (đã bỏ byte header 0x01 nếu thẻ trả về 01 || receiptSignature).
+     */
+    public byte[] unblockPin(byte[] apduPayload) throws CardException {
+        byte[] resp = sendApdu(0x50, 0x00, apduPayload, "Mở khóa PIN quản trị");
+        if (resp.length > 1 && resp[0] == 0x01) {
+            return Arrays.copyOfRange(resp, 1, resp.length);
+        }
+        return resp;
+    }
+
+    private void verifyPin(int purpose, String pin) throws CardException {
         validatePinFormat(pin, "Mã PIN");
         sendApdu(0x20, purpose, pin.getBytes(StandardCharsets.US_ASCII), "Xác thực PIN");
     }
 
-    private byte[] sendApdu(int ins, int p1, byte[] data, String action) throws Exception {
+    private byte[] sendApdu(int ins, int p1, byte[] data, String action) throws CardException {
+        if (transport == null || !transport.isConnected()) {
+            throw new CardException(ErrorCode.CARD_REMOVED, "Thẻ đã bị rút hoặc mất kết nối với đầu đọc.");
+        }
+
         byte[] cmd;
         if (data == null || data.length == 0) {
             cmd = new byte[]{(byte) 0x80, (byte) ins, (byte) p1, 0x00, 0x00};
@@ -103,9 +153,16 @@ public class SmartCardService {
             System.arraycopy(data, 0, cmd, 5, data.length);
         }
 
-        byte[] resp = transport.transmit(cmd);
-        if (resp.length < 2) {
-            throw new RuntimeException("Phản hồi APDU không hợp lệ.");
+        final byte[] resp;
+        try {
+            resp = transport.transmit(cmd);
+        } catch (Exception ex) {
+            throw new CardException(ErrorCode.CARD_REMOVED,
+                    "Mất kết nối với thẻ trong lúc " + action + ": " + ex.getMessage());
+        }
+
+        if (resp == null || resp.length < 2) {
+            throw new CardException(ErrorCode.CARD_REMOVED, "Phản hồi APDU trống hoặc thẻ bị rút giữa chừng.");
         }
 
         int sw = ((resp[resp.length - 2] & 0xFF) << 8) | (resp[resp.length - 1] & 0xFF);
@@ -113,18 +170,24 @@ public class SmartCardService {
         return Arrays.copyOf(resp, resp.length - 2);
     }
 
-    private static void checkSw(int sw, String action) {
+    private static void checkSw(int sw, String action) throws CardException {
         if (sw == 0x9000) return;
         if ((sw & 0xFFF0) == 0x63C0) {
             int tries = sw & 0x0F;
-            throw new RuntimeException("Sai mã PIN! Số lượt thử còn lại: " + tries);
+            throw new CardException(ErrorCode.PIN_INVALID, tries,
+                    "Sai mã PIN! Số lượt thử còn lại: " + tries);
         }
         switch (sw) {
-            case 0x6983 -> throw new RuntimeException("Thẻ đã bị KHÓA PIN (hết lượt thử).");
-            case 0x6982 -> throw new RuntimeException("Từ chối truy cập (SW=6982): Sai quyền xác thực PIN.");
-            case 0x6985 -> throw new RuntimeException("Không thỏa điều kiện (SW=6985): Thẻ chưa cấp phát hoặc chưa có hồ sơ.");
-            case 0x6700, 0x6A80 -> throw new RuntimeException("Dữ liệu gửi xuống thẻ sai độ dài hoặc sai định dạng.");
-            default -> throw new RuntimeException(String.format("%s thất bại (SW=%04X)", action, sw));
+            case 0x6983 -> throw new CardException(ErrorCode.PIN_BLOCKED, 0,
+                    "Thẻ đã bị KHÓA PIN (hết lượt thử).");
+            case 0x6982 -> throw new CardException(ErrorCode.AUTH_REQUIRED,
+                    "Từ chối truy cập (SW=6982): Sai quyền xác thực PIN.");
+            case 0x6985 -> throw new CardException(ErrorCode.NOT_PROVISIONED,
+                    "Không thỏa điều kiện (SW=6985): Thẻ chưa cấp phát hoặc chưa có hồ sơ.");
+            case 0x6700, 0x6A80 -> throw new CardException(ErrorCode.BAD_DATA,
+                    "Dữ liệu gửi xuống thẻ sai độ dài hoặc sai định dạng.");
+            default -> throw new CardException(ErrorCode.APDU_ERROR,
+                    String.format("%s thất bại (SW=%04X)", action, sw));
         }
     }
 
@@ -160,16 +223,16 @@ public class SmartCardService {
         return result;
     }
 
-    private static ResidentProfile decodeProfile(byte[] data) {
+    private static ResidentProfile decodeProfile(byte[] data) throws CardException {
         String[] fields = new String[5];
         int offset = 0;
         for (int i = 0; i < 5; i++) {
             if (offset >= data.length) {
-                throw new RuntimeException("Dữ liệu hồ sơ trả về bị thiếu trường.");
+                throw new CardException(ErrorCode.APDU_ERROR, "Dữ liệu hồ sơ trả về bị thiếu trường.");
             }
             int len = data[offset++] & 0xFF;
             if (offset + len > data.length) {
-                throw new RuntimeException("Độ dài trường hồ sơ không khớp.");
+                throw new CardException(ErrorCode.APDU_ERROR, "Độ dài trường hồ sơ không khớp.");
             }
             fields[i] = new String(data, offset, len, StandardCharsets.UTF_8);
             offset += len;
