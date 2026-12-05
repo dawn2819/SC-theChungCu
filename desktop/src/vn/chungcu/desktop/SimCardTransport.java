@@ -12,6 +12,8 @@ import java.security.interfaces.ECPublicKey;
 import java.security.spec.ECPoint;
 import java.security.spec.X509EncodedKeySpec;
 import java.util.Base64;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 public class SimCardTransport implements CardTransport {
     private final String cardId;
@@ -31,9 +33,23 @@ public class SimCardTransport implements CardTransport {
                 : loadAdminPemFromEnv();
     }
 
+    /**
+     * Các thẻ giả lập đã tạo trong lượt chạy ứng dụng, theo mã thẻ. Cắm lại cùng mã thẻ phải gặp lại
+     * đúng thẻ đó (hồ sơ, PIN, số lượt PIN còn lại), không phải một thẻ trắng mới cài.
+     */
+    private static final Map<String, SimCardBridge> CARDS = new ConcurrentHashMap<>();
+
     @Override
     public void connect() {
-        this.bridge = new SimCardBridge(cardId, defaultPin);
+        SimCardBridge existing = CARDS.get(cardId);
+        if (existing != null) {
+            // Thẻ cũ được cắm lại: mất điện xóa phiên RAM, dữ liệu bền (EEPROM) giữ nguyên.
+            existing.reinsert();
+            this.bridge = existing;
+        } else {
+            byte[] adminPoint = hasConfiguredAdminKey() ? parsePemToSec1Point(adminPublicKeyPem) : null;
+            this.bridge = CARDS.computeIfAbsent(cardId, id -> new SimCardBridge(id, defaultPin, adminPoint));
+        }
     }
 
     @Override
@@ -61,7 +77,18 @@ public class SimCardTransport implements CardTransport {
         return this.bridge != null;
     }
 
+    /**
+     * Thẻ đang cắm có mang khóa quản trị của backend không. Thẻ đã tạo trước đó giữ khóa lúc tạo,
+     * nên khi đã kết nối thì hỏi chính thẻ chứ không hỏi cấu hình hiện tại.
+     */
     public boolean hasAdminPublicKey() {
+        if (bridge != null) {
+            return bridge.hasBackendAdminKey();
+        }
+        return hasConfiguredAdminKey();
+    }
+
+    private boolean hasConfiguredAdminKey() {
         return adminPublicKeyPem != null && !adminPublicKeyPem.isBlank();
     }
 

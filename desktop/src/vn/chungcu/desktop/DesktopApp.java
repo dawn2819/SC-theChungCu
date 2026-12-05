@@ -344,6 +344,37 @@ public class DesktopApp {
                 }
             };
 
+            // Lần nhập sai PIN ngoài cổng (đọc/ghi hồ sơ, đổi PIN) cũng trừ lượt thử trên thẻ, nên phải lên
+            // nhật ký và báo backend khi thẻ bị khóa PIN. Không có chiều ra/vào: gửi direction = null.
+            Consumer<Throwable> reportStationPinFailure = ex -> {
+                if (!(ex instanceof SmartCardService.CardException cex)) {
+                    return;
+                }
+                String reasonCode = switch (cex.getErrorCode()) {
+                    case PIN_INVALID -> "PIN_INVALID";
+                    case PIN_BLOCKED -> "PIN_BLOCKED";
+                    default -> null;
+                };
+                if (reasonCode == null || "UNKNOWN".equals(lastKnownCardId)) {
+                    return;
+                }
+                syncManager.enqueueOfflineEvent(UUID.randomUUID().toString(), lastKnownCardId, null, reasonCode);
+                updateSyncButton.run();
+                String apiUrl = txtApiUrl.getText().trim();
+                String gateKey = txtGateKey.getText().trim();
+                runBackground(
+                    () -> {
+                        apiClient.setBaseUrl(apiUrl);
+                        return syncManager.flushAll(apiClient, gateKey);
+                    },
+                    report -> {
+                        report.logs().forEach(line -> txtGateLog.append(line + "\n"));
+                        updateSyncButton.run();
+                    },
+                    err -> txtGateLog.append("[SYNC-OFFLINE] Chưa gửi được: " + err.getMessage() + "\n")
+                );
+            };
+
             // ==================== SỰ KIỆN XỬ LÝ ====================
             btnNewId.addActionListener(e -> txtSimCardId.setText(randomSimCardId()));
 
@@ -466,6 +497,7 @@ public class DesktopApp {
                     ex -> {
                         btnWriteProfile.setEnabled(true);
                         frame.setCursor(Cursor.getDefaultCursor());
+                        reportStationPinFailure.accept(ex);
                         refreshCardInfo.run();
                         JOptionPane.showMessageDialog(frame, ex.getMessage(), "Lỗi ghi hồ sơ", JOptionPane.ERROR_MESSAGE);
                     }
@@ -518,6 +550,7 @@ public class DesktopApp {
                     ex -> {
                         btnReadProfile.setEnabled(true);
                         frame.setCursor(Cursor.getDefaultCursor());
+                        reportStationPinFailure.accept(ex);
                         refreshCardInfo.run();
                         String msg = ex.getMessage() != null ? ex.getMessage() : "";
                         boolean isUnprovisioned = msg.contains("6985")
@@ -662,7 +695,16 @@ public class DesktopApp {
                                 syncManager.enqueueOfflineEvent(eventId, lastKnownCardId, direction, reasonCode);
                                 txtGateLog.append("[OFFLINE-LOG] " + cex.getMessage() + " -> Lưu cục bộ " + reasonCode
                                         + " | eventId=" + eventId + "\n");
-                                lblDoorBanner.setText("TỪ CHỐI (" + reasonCode + ") — ĐÃ LƯU ĐỒNG BỘ");
+                                lblDoorBanner.setText("TỪ CHỐI (" + reasonCode + ") — CỬA ĐÓNG");
+                                // Có mạng thì gửi ngay để lượt bị từ chối hiện trên portal; mất mạng thì giữ trong hàng đợi.
+                                runBackground(
+                                    () -> syncManager.flushAll(apiClient, gateKey),
+                                    report -> {
+                                        report.logs().forEach(line -> txtGateLog.append(line + "\n"));
+                                        updateSyncButton.run();
+                                    },
+                                    err -> txtGateLog.append("[SYNC-OFFLINE] Chưa gửi được: " + err.getMessage() + "\n")
+                                );
                             } else if (BackendApiClient.isNetworkException(cause)) {
                                 if (verifyRequestSent && ch != null && derSig != null) {
                                     syncManager.enqueuePendingVerify(eventId, ch.challengeId(), derSig);
@@ -792,6 +834,7 @@ public class DesktopApp {
                     ex -> {
                         btnChangePin.setEnabled(true);
                         frame.setCursor(Cursor.getDefaultCursor());
+                        reportStationPinFailure.accept(ex);
                         refreshCardInfo.run();
                         JOptionPane.showMessageDialog(frame, ex.getMessage(), "Lỗi đổi PIN", JOptionPane.ERROR_MESSAGE);
                     }

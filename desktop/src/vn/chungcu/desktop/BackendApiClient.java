@@ -126,22 +126,21 @@ public class BackendApiClient {
         return new VerifyResult(resolvedEventId, result, reasonCode != null ? reasonCode : "", duplicate, openDoor, resp);
     }
 
-    public String syncOfflineEvents(String gateKey, List<OfflineSyncManager.OfflineAccessEvent> events) throws Exception {
-        StringBuilder sb = new StringBuilder("{\"events\":[");
-        for (int i = 0; i < events.size(); i++) {
-            OfflineSyncManager.OfflineAccessEvent ev = events.get(i);
-            if (i > 0) sb.append(",");
-            sb.append(String.format(
-                "{\"eventId\":\"%s\",\"cardId\":\"%s\",\"direction\":\"%s\",\"reasonCode\":\"%s\",\"occurredAt\":\"%s\"}",
-                escapeJson(ev.eventId()),
-                escapeJson(ev.cardId()),
-                escapeJson(ev.direction()),
-                escapeJson(ev.reasonCode()),
-                escapeJson(ev.occurredAt())
-            ));
-        }
-        sb.append("]}");
-        return postJson("access/events/sync", Map.of("X-Gate-Key", gateKey), sb.toString(), 200);
+    /**
+     * Gửi MỘT sự kiện từ chối tại cổng lên POST /access/events/sync. Theo OpenAPI, endpoint nhận
+     * đúng một đối tượng (không phải mảng); gửi trùng cùng nội dung trả biên nhận duplicate=true.
+     */
+    public String syncOfflineEvent(String gateKey, OfflineSyncManager.OfflineAccessEvent ev) throws Exception {
+        String body = String.format(
+            "{\"eventId\":\"%s\",\"cardId\":\"%s\",\"direction\":%s,\"reasonCode\":\"%s\",\"occurredAt\":\"%s\"}",
+            escapeJson(ev.eventId()),
+            escapeJson(ev.cardId()),
+            // null: lần nhập PIN tại trạm (đọc/ghi hồ sơ, đổi PIN), không thuộc lượt ra/vào
+            ev.direction() == null ? "null" : "\"" + escapeJson(ev.direction()) + "\"",
+            escapeJson(ev.reasonCode()),
+            escapeJson(ev.occurredAt())
+        );
+        return postJson("access/events/sync", Map.of("X-Gate-Key", gateKey), body, 200);
     }
 
     public PinUnblockTask fetchNextPinUnblockRequest(String gateKey, String cardId) throws Exception {
@@ -157,7 +156,11 @@ public class BackendApiClient {
         }
         String targetGateId = extractOptionalString(resp, "targetGateId");
         String command = extractOptionalString(resp, "command");
-        String signature = extractOptionalString(resp, "signature");
+        // Backend trả chữ ký lệnh trong trường commandSignature (xem docs/openapi.yaml).
+        String signature = extractOptionalString(resp, "commandSignature");
+        if (signature == null || signature.isBlank()) {
+            signature = extractOptionalString(resp, "signature");
+        }
         String apduPayloadB64 = extractOptionalString(resp, "apduPayloadBase64");
         return new PinUnblockTask(requestId, cardId, targetGateId, command, signature, apduPayloadB64);
     }
@@ -165,7 +168,8 @@ public class BackendApiClient {
     public String ackPinUnblockRequest(String gateKey, String requestId, byte[] receiptSignature) throws Exception {
         String encodedReqId = URLEncoder.encode(requestId, StandardCharsets.UTF_8);
         String sigB64 = Base64.getEncoder().encodeToString(receiptSignature);
-        String body = String.format("{\"receiptSignature\":\"%s\"}", escapeJson(sigB64));
+        // Thẻ chỉ ký biên nhận "SC1-ACK|...|SUCCEEDED" khi đã mở khóa PIN, nên kết quả luôn là SUCCEEDED.
+        String body = String.format("{\"outcome\":\"SUCCEEDED\",\"receiptSignature\":\"%s\"}", escapeJson(sigB64));
         return postJson("gate/pin-unblock-requests/" + encodedReqId + "/ack", Map.of("X-Gate-Key", gateKey), body, 200);
     }
 

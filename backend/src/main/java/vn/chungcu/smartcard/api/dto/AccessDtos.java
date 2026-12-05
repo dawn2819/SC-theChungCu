@@ -48,7 +48,8 @@ public final class AccessDtos {
     public record OfflineSyncRequest(
             @NotBlank @Pattern(regexp = LOWERCASE_UUID_REGEX) String eventId,
             @NotBlank @Pattern(regexp = IDENTIFIER_REGEX) String cardId,
-            @NotBlank @Pattern(regexp = "^(IN|OUT)$") String direction,
+            /** {@code null} khi PIN được nhập tại trạm, ngoài lượt quẹt ra/vào (chỉ với PIN_INVALID, PIN_BLOCKED). */
+            @Pattern(regexp = "^(IN|OUT)$") String direction,
             @NotNull Instant occurredAt,
             @NotBlank @Pattern(regexp = "^(PIN_INVALID|PIN_BLOCKED|NETWORK_OFFLINE|CARD_REMOVED)$") String reasonCode
     ) {}

@@ -280,6 +280,18 @@ public class UnblockService {
                 .param("requestId", row.requestId())
                 .update();
 
+        if ("SUCCEEDED".equals(request.outcome())) {
+            // Thẻ đã ký biên nhận mở khóa: PIN trở lại đủ số lần thử.
+            jdbc.sql("""
+                    UPDATE cards
+                    SET pin_blocked = FALSE, pin_state_changed_at = :completedAt
+                    WHERE card_id = :cardId
+                    """)
+                    .param("completedAt", Timestamp.from(completedAt))
+                    .param("cardId", row.cardId())
+                    .update();
+        }
+
         return new UnblockResponse(
                 row.requestId(),
                 row.cardId(),

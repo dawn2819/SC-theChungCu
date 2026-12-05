@@ -75,7 +75,7 @@ public class OfflineSyncManager {
     /**
      * Đồng bộ toàn bộ hàng đợi khi có mạng trở lại:
      * 1. Gửi lại các gói /access/verify từng bị mất phản hồi (giữ nguyên eventId, challengeId, signature).
-     * 2. Đẩy batch các sự kiện lỗi cục bộ lên POST /api/v1/access/events/sync.
+     * 2. Đẩy từng sự kiện lỗi cục bộ lên POST /api/v1/access/events/sync.
      */
     public synchronized SyncReport flushAll(BackendApiClient apiClient, String gateKey) {
         List<String> logs = new ArrayList<>();
@@ -105,18 +105,33 @@ public class OfflineSyncManager {
         pendingVerifies.clear();
         pendingVerifies.addAll(stillPendingVerifies);
 
-        // 2. Đồng bộ hàng loạt sự kiện từ chối/mất mạng lên /access/events/sync
-        if (!offlineEvents.isEmpty()) {
+        // 2. Đồng bộ từng sự kiện từ chối/mất mạng lên /access/events/sync (endpoint nhận một sự kiện mỗi lần)
+        List<OfflineAccessEvent> stillPendingEvents = new ArrayList<>();
+        boolean offline = false;
+        for (OfflineAccessEvent ev : offlineEvents) {
+            if (offline) {
+                stillPendingEvents.add(ev);
+                continue;
+            }
             try {
-                List<OfflineAccessEvent> batch = new ArrayList<>(offlineEvents);
-                apiClient.syncOfflineEvents(gateKey, batch);
-                offlineSynced = batch.size();
-                offlineEvents.clear();
-                logs.add("[SYNC-OFFLINE] Đã đồng bộ " + offlineSynced + " sự kiện lên /access/events/sync.");
+                apiClient.syncOfflineEvent(gateKey, ev);
+                offlineSynced++;
+                logs.add("[SYNC-OFFLINE] Đã ghi " + ev.reasonCode() + " ("
+                        + (ev.direction() == null ? "tại trạm" : ev.direction()) + ") eventId=" + ev.eventId());
             } catch (Exception ex) {
-                logs.add("[SYNC-OFFLINE] Chưa thể đồng bộ batch (" + offlineEvents.size() + " mục): " + ex.getMessage());
+                if (BackendApiClient.isNetworkException(ex)) {
+                    // Mất mạng: giữ lại sự kiện này và các sự kiện sau để gửi bù lần tới
+                    offline = true;
+                    stillPendingEvents.add(ev);
+                    logs.add("[SYNC-OFFLINE] Vẫn mất mạng, giữ " + ev.reasonCode() + " eventId=" + ev.eventId());
+                } else {
+                    // Backend từ chối hẳn (400/409): gửi lại cũng không đổi kết quả, bỏ khỏi hàng đợi
+                    logs.add("[SYNC-OFFLINE] Backend từ chối eventId=" + ev.eventId() + ": " + ex.getMessage());
+                }
             }
         }
+        offlineEvents.clear();
+        offlineEvents.addAll(stillPendingEvents);
 
         saveToDisk();
         return new SyncReport(verifySuccess, offlineSynced, getPendingCount(), logs);
@@ -132,7 +147,9 @@ public class OfflineSyncManager {
                 lines.add(String.join("\t", "VERIFY", v.eventId(), v.challengeId(), v.signatureB64()));
             }
             for (OfflineAccessEvent e : offlineEvents) {
-                lines.add(String.join("\t", "OFFLINE", e.eventId(), e.cardId(), e.direction(), e.reasonCode(), e.occurredAt()));
+                // Chiều rỗng: lần nhập PIN tại trạm, không thuộc lượt ra/vào.
+                String direction = e.direction() == null ? "" : e.direction();
+                lines.add(String.join("\t", "OFFLINE", e.eventId(), e.cardId(), direction, e.reasonCode(), e.occurredAt()));
             }
             Files.write(storagePath, lines, StandardCharsets.UTF_8);
         } catch (IOException ignored) {
@@ -149,7 +166,8 @@ public class OfflineSyncManager {
                 if ("VERIFY".equals(parts[0]) && parts.length >= 4) {
                     pendingVerifies.add(new PendingVerifyItem(parts[1], parts[2], parts[3]));
                 } else if ("OFFLINE".equals(parts[0]) && parts.length >= 6) {
-                    offlineEvents.add(new OfflineAccessEvent(parts[1], parts[2], parts[3], parts[4], parts[5]));
+                    String direction = parts[3].isEmpty() ? null : parts[3];
+                    offlineEvents.add(new OfflineAccessEvent(parts[1], parts[2], direction, parts[4], parts[5]));
                 }
             }
         } catch (IOException ignored) {

@@ -309,6 +309,10 @@ public class AccessService {
             }
 
             markChallengeUsed(challenge.challengeId(), now);
+            if ("ALLOW".equals(result)) {
+                // Thẻ chỉ ký sau khi PIN đúng, nên PIN chắc chắn không còn bị khóa.
+                recordPinState(challenge.cardId(), false, now);
+            }
             insertAccessEvent(
                     eventId,
                     challenge.cardId(),
@@ -336,6 +340,9 @@ public class AccessService {
     }
 
     public SyncReceiptResponse syncEvent(String gateId, OfflineSyncRequest request) {
+        if (request.direction() == null && !isPinFailure(request.reasonCode())) {
+            throw ApiException.invalidInput("Chi lan nhap sai PIN tai tram moi duoc bo trong chieu ra/vao.");
+        }
         UUID eventId = UUID.fromString(request.eventId());
         byte[] requestHash = CryptoUtil.canonicalRequestHash(
                 "SYNC",
@@ -392,6 +399,9 @@ public class AccessService {
                     request.reasonCode(),
                     requestHash
             );
+            if ("PIN_BLOCKED".equals(request.reasonCode())) {
+                recordPinState(request.cardId(), true, request.occurredAt());
+            }
 
             return TxOutcome.ok(new SyncReceiptResponse(eventId, false, false));
         });
@@ -478,6 +488,27 @@ public class AccessService {
             String direction
     ) {
         return "SC1|" + challengeId + "|" + nonceB64Url + "|" + cardId + "|" + gateId + "|" + direction;
+    }
+
+    private static boolean isPinFailure(String reasonCode) {
+        return "PIN_INVALID".equals(reasonCode) || "PIN_BLOCKED".equals(reasonCode);
+    }
+
+    /**
+     * Ghi trạng thái khóa PIN của thẻ. Sự kiện đồng bộ trễ (xảy ra trước lần đổi trạng thái gần nhất)
+     * không được ghi đè trạng thái mới hơn.
+     */
+    private void recordPinState(String cardId, boolean blocked, Instant observedAt) {
+        jdbc.sql("""
+                UPDATE cards
+                SET pin_blocked = :blocked, pin_state_changed_at = :observedAt
+                WHERE card_id = :cardId
+                  AND (pin_state_changed_at IS NULL OR pin_state_changed_at <= :observedAt)
+                """)
+                .param("blocked", blocked)
+                .param("observedAt", Timestamp.from(observedAt))
+                .param("cardId", cardId)
+                .update();
     }
 
     private void acquireEventLock(UUID eventId) {

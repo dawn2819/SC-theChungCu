@@ -90,7 +90,7 @@ public class CardService {
                 .param("createdAt", ts)
                 .update();
 
-        return new CardResponse(request.cardId(), request.algorithm(), "ACTIVE", now);
+        return new CardResponse(request.cardId(), request.algorithm(), "ACTIVE", now, false);
     }
 
     @Transactional(readOnly = true)
@@ -117,7 +117,7 @@ public class CardService {
         params.addValue("offset", (long) (page - 1) * size);
 
         List<CardResponse> items = namedJdbc.query(
-                "SELECT card_id, algorithm, status, issued_at FROM cards"
+                "SELECT card_id, algorithm, status, issued_at, pin_blocked FROM cards"
                         + where
                         + " ORDER BY card_id ASC LIMIT :limit OFFSET :offset",
                 params,
@@ -125,7 +125,8 @@ public class CardService {
                         rs.getString("card_id"),
                         rs.getString("algorithm"),
                         rs.getString("status"),
-                        rs.getTimestamp("issued_at").toInstant()
+                        rs.getTimestamp("issued_at").toInstant(),
+                        rs.getBoolean("pin_blocked")
                 )
         );
 
@@ -135,7 +136,7 @@ public class CardService {
     @Transactional
     public CardResponse setStatus(String cardId, String newStatus, UUID adminId) {
         var cardOpt = jdbc.sql("""
-                SELECT card_id, algorithm, status, issued_at
+                SELECT card_id, algorithm, status, issued_at, pin_blocked
                 FROM cards
                 WHERE card_id = :cardId
                 FOR UPDATE
@@ -145,7 +146,8 @@ public class CardService {
                         rs.getString("card_id"),
                         rs.getString("algorithm"),
                         rs.getString("status"),
-                        rs.getTimestamp("issued_at").toInstant()
+                        rs.getTimestamp("issued_at").toInstant(),
+                        rs.getBoolean("pin_blocked")
                 ))
                 .optional();
 
@@ -181,6 +183,6 @@ public class CardService {
                 .param("createdAt", ts)
                 .update();
 
-        return new CardResponse(existing.cardId(), existing.algorithm(), newStatus, existing.issuedAt());
+        return new CardResponse(existing.cardId(), existing.algorithm(), newStatus, existing.issuedAt(), existing.pinBlocked());
     }
 }

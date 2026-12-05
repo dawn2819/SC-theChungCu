@@ -18,7 +18,9 @@ public final class CardDtos {
             String cardId,
             String algorithm,
             String status,
-            Instant issuedAt
+            Instant issuedAt,
+            /** Thẻ đã khóa PIN (nhập sai quá số lần) theo báo cáo gần nhất của trạm. */
+            boolean pinBlocked
     ) {}
 
     public record CardPageResponse(

@@ -7,13 +7,13 @@ type Event = {
   eventId: string;
   cardId: string;
   gateId: string;
-  direction: "IN" | "OUT";
+  direction: "IN" | "OUT" | null;
   occurredAt: string;
   result: "ALLOW" | "DENY";
   reasonCode: string;
 };
 type EventPage = { items: Event[]; page: number; size: number; total: number };
-type Card = { cardId: string; status: "ACTIVE" | "LOCKED"; issuedAt: string };
+type Card = { cardId: string; status: "ACTIVE" | "LOCKED"; issuedAt: string; pinBlocked: boolean };
 type CardPage = { items: Card[]; page: number; size: number; total: number };
 type Filters = { cardId: string; direction: string; result: string; from: string; to: string };
 type CardFilters = { cardId: string; status: string };
@@ -186,7 +186,7 @@ function App() {
                   {events?.items.map(item => <tr key={item.eventId}>
                     <td>{dateFormat.format(new Date(item.occurredAt))}</td>
                     <td className="strong">{item.cardId}</td><td>{item.gateId}</td>
-                    <td>{item.direction === "IN" ? "Vào" : "Ra"}</td>
+                    <td>{item.direction === "IN" ? "Vào" : item.direction === "OUT" ? "Ra" : "Tại trạm"}</td>
                     <td><span className={item.result === "ALLOW" ? "badge allowed" : "badge denied"}>{item.result === "ALLOW" ? "Cho phép" : "Từ chối"}</span></td>
                     <td>{item.reasonCode}</td><td className="event-id">{item.eventId}</td>
                   </tr>)}
@@ -203,7 +203,7 @@ function App() {
           </section>
           </> : <>
           <section className="intro">
-            <div><h2>Danh sách thẻ</h2><p>Trạng thái quản trị của thẻ.</p></div>
+            <div><h2>Danh sách thẻ</h2><p>Trạng thái quản trị của thẻ và trạng thái khóa PIN do trạm báo về.</p></div>
             <button className="secondary" disabled={busy} onClick={() => void loadCards(session.accessToken, cardFilters, cardPage)}>Làm mới</button>
           </section>
           <form className="filters card-filters" onSubmit={searchCards}>
@@ -217,7 +217,10 @@ function App() {
               <thead><tr><th>Mã thẻ</th><th>Trạng thái</th><th>Ngày cấp</th></tr></thead>
               <tbody>{cards?.items.map(card => <tr key={card.cardId}>
                 <td className="strong">{card.cardId}</td>
-                <td><span className={card.status === "ACTIVE" ? "badge allowed" : "badge denied"}>{card.status === "ACTIVE" ? "Hoạt động" : "Đã khóa"}</span></td>
+                <td>
+                  <span className={card.status === "ACTIVE" ? "badge allowed" : "badge denied"}>{card.status === "ACTIVE" ? "Hoạt động" : "Đã khóa"}</span>
+                  {card.pinBlocked && <> <span className="badge denied" title="Nhập sai PIN quá số lần, cần mở khóa PIN từ xa">Khóa PIN</span></>}
+                </td>
                 <td>{dateFormat.format(new Date(card.issuedAt))}</td>
               </tr>)}</tbody>
             </table>
