@@ -126,7 +126,19 @@ class AccessBackendIntegrationTest {
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("FORBIDDEN"));
 
+        mockMvc.perform(get("/api/v1/cards/management-public-key"))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/v1/cards/management-public-key").header("X-Gate-Key", GATE_1_KEY))
+                .andExpect(status().isForbidden());
+
         String token = loginDemoAdmin();
+        MvcResult publicKeyResult = mockMvc.perform(get("/api/v1/cards/management-public-key")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.algorithm").value("ECDSA_P256_SHA256"))
+                .andReturn();
+        assertThat(objectMapper.readTree(publicKeyResult.getResponse().getContentAsString())
+                .get("publicKeyPem").asText()).isEqualTo(managementKeyProvider.getPublicKeyPem());
 
         // Admin cannot call gate endpoint
         mockMvc.perform(post("/api/v1/access/challenges")
@@ -438,7 +450,7 @@ class AccessBackendIntegrationTest {
         JsonNode cmdNode = objectMapper.readTree(cmdRes.getResponse().getContentAsString());
         byte[] cmdSigBytes = Base64.getDecoder().decode(cmdNode.get("commandSignature").asText());
         assertThat(ecKeyService.verifyDerSignature(
-                managementKeyProvider.getEphemeralPublicKey().getEncoded(),
+                managementKeyProvider.getPublicKey().getEncoded(),
                 cmdNode.get("command").asText(),
                 cmdSigBytes
         )).isTrue();

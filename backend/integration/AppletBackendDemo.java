@@ -7,6 +7,9 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.security.SecureRandom;
+import java.security.KeyFactory;
+import java.security.PublicKey;
+import java.security.spec.X509EncodedKeySpec;
 import java.time.Duration;
 import java.util.Base64;
 import java.util.HashMap;
@@ -40,7 +43,15 @@ public final class AppletBackendDemo {
         // Each run uses a fresh identity so its log contains exactly the two physical swipes below.
         String cardId = "SIM-" + UUID.randomUUID().toString().substring(0, 18);
         String pin = "%06d".formatted(new SecureRandom().nextInt(1_000_000));
-        TestCard card = new TestCard(cardId, TestCard.sec1Point(TestCard.newP256KeyPair().getPublic()), pin);
+        JsonNode management = request("cards/management-public-key", adminAuth, null, 200);
+        check("ECDSA_P256_SHA256".equals(management.required("algorithm").asText()),
+                "Unexpected management key algorithm");
+        String publicKeyPem = management.required("publicKeyPem").asText();
+        String base64Key = publicKeyPem.replace("-----BEGIN PUBLIC KEY-----", "")
+                .replace("-----END PUBLIC KEY-----", "").replaceAll("\\s+", "");
+        PublicKey managementKey = KeyFactory.getInstance("EC").generatePublic(
+                new X509EncodedKeySpec(Base64.getDecoder().decode(base64Key)));
+        TestCard card = new TestCard(cardId, TestCard.sec1Point(managementKey), pin);
         byte[] publicPoint = data(card.send(0x11, 0, (byte[]) null), "GET_PUBLIC_KEY");
         JsonNode issued = request("cards", adminAuth, Map.of("cardId", cardId, "algorithm", "ECDSA_P256_SHA256",
                 "publicKeyPem", TestCard.spkiPem(publicPoint)), 201);
@@ -87,6 +98,31 @@ public final class AppletBackendDemo {
         }
         check(expected.isEmpty(), "Missing access log entry");
         System.out.println("PASS: both APDU-signed swipes recorded once by the backend.");
+
+        String wrongPin = pin.equals("000000") ? "000001" : "000000";
+        card.verifyPin(1, wrongPin);
+        card.verifyPin(1, wrongPin);
+        check(card.verifyPin(1, wrongPin).getSW() == 0x6983, "PIN did not lock after three failures");
+        JsonNode created = request("cards/" + cardId + "/pin-unblock-requests", adminAuth,
+                Map.of("targetGateId", gateId), 201);
+        String requestId = created.required("requestId").asText();
+        JsonNode command = request("gate/cards/" + cardId + "/pin-unblock-requests/next",
+                gateAuth, null, 200);
+        check(requestId.equals(command.required("requestId").asText())
+                        && gateId.equals(command.required("targetGateId").asText()),
+                "Received an unblock command for the wrong card or gate");
+        byte[] commandSignature = Base64.getDecoder().decode(command.required("commandSignature").asText());
+        byte[] receipt = data(card.send(0x50, 0,
+                TestCard.unblockData(command.required("command").asText(), commandSignature)), "UNBLOCK_PIN");
+        check(receipt.length > 1 && receipt[0] == 1, "Applet did not unblock PIN");
+        JsonNode acknowledged = request("gate/pin-unblock-requests/" + requestId + "/ack",
+                gateAuth, Map.of("outcome", "SUCCEEDED",
+                        "receiptSignature", Base64.getEncoder().encodeToString(
+                                java.util.Arrays.copyOfRange(receipt, 1, receipt.length))), 200);
+        check("SUCCEEDED".equals(acknowledged.required("status").asText()),
+                "Backend did not verify signed card receipt");
+        data(card.verifyPin(1, pin), "VERIFY_PIN after unblock");
+        System.out.println("PASS: backend management command unlocked the applet and verified its receipt.");
     }
 
     private static void checkDecision(JsonNode result, String eventId, boolean duplicate) {

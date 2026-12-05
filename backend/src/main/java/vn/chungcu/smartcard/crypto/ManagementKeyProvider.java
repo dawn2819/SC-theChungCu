@@ -9,9 +9,12 @@ import java.security.PrivateKey;
 import java.security.PublicKey;
 import java.security.Signature;
 import java.security.interfaces.ECPrivateKey;
+import java.security.spec.ECPublicKeySpec;
 import java.security.spec.ECGenParameterSpec;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.util.Base64;
+import org.bouncycastle.asn1.sec.SECNamedCurves;
+import org.bouncycastle.asn1.x9.X9ECParameters;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -25,20 +28,20 @@ public class ManagementKeyProvider {
     private static final String END_PRIVATE_KEY = "-----END PRIVATE KEY-----";
 
     private final ECPrivateKey privateKey;
-    private final PublicKey ephemeralPublicKey;
+    private final PublicKey publicKey;
 
     public ManagementKeyProvider(AppProperties properties) {
         String configuredPem = properties.management().privateKeyPem();
         if (configuredPem != null && !configuredPem.isBlank()) {
             this.privateKey = parsePkcs8Pem(configuredPem.replace("\\n", "\n"));
-            this.ephemeralPublicKey = null;
+            this.publicKey = derivePublicKey(this.privateKey);
             log.info("Loaded configured ECDSA P-256 management private key");
         } else if (properties.management().ephemeralDevFallback()) {
             KeyPair kp = generateEphemeralP256KeyPair();
             this.privateKey = (ECPrivateKey) kp.getPrivate();
-            this.ephemeralPublicKey = kp.getPublic();
+            this.publicKey = kp.getPublic();
             log.warn("No app.management.private-key-pem configured; using ephemeral P-256 keypair. Public key for applet personalization:\n{}",
-                    EcKeyService.toSpkiPem(this.ephemeralPublicKey));
+                    EcKeyService.toSpkiPem(this.publicKey));
         } else {
             throw new IllegalStateException("app.management.private-key-pem is required when ephemeralDevFallback=false");
         }
@@ -55,8 +58,30 @@ public class ManagementKeyProvider {
         }
     }
 
-    public PublicKey getEphemeralPublicKey() {
-        return ephemeralPublicKey;
+    public PublicKey getPublicKey() {
+        return publicKey;
+    }
+
+    public String getPublicKeyPem() {
+        return EcKeyService.toSpkiPem(publicKey);
+    }
+
+    private static PublicKey derivePublicKey(ECPrivateKey privateKey) {
+        try {
+            X9ECParameters curve = SECNamedCurves.getByName("secp256r1");
+            if (privateKey.getS().signum() <= 0 || privateKey.getS().compareTo(curve.getN()) >= 0) {
+                throw new IllegalArgumentException("Management private key scalar is out of range");
+            }
+            org.bouncycastle.math.ec.ECPoint point = curve.getG().multiply(privateKey.getS()).normalize();
+            java.security.spec.ECPoint publicPoint = new java.security.spec.ECPoint(
+                    point.getAffineXCoord().toBigInteger(),
+                    point.getAffineYCoord().toBigInteger()
+            );
+            return KeyFactory.getInstance("EC").generatePublic(new ECPublicKeySpec(
+                    publicPoint, privateKey.getParams()));
+        } catch (GeneralSecurityException ex) {
+            throw new IllegalStateException("Failed to derive management public key", ex);
+        }
     }
 
     private static ECPrivateKey parsePkcs8Pem(String pem) {

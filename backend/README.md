@@ -33,6 +33,10 @@ Xem [`.env.example`](./.env.example) để tùy chỉnh qua biến môi trườn
 - **Hai thẻ mẫu:** `DEMO-CARD-01` (`ACTIVE`) và `DEMO-CARD-02` (`LOCKED`).
 - **Khóa ký lệnh mở khóa PIN (`SC1-UNBLOCK`):** cấu hình PKCS#8 PEM qua `APP_MANAGEMENT_PRIVATE_KEY_PEM`. Nếu để trống ở môi trường dev, hệ thống tự sinh cặp khóa P-256 tạm trong RAM và in khóa công khai SPKI PEM ra log lúc khởi động để nạp vào applet.
 
+Tại trạm cấp thẻ, đăng nhập quản trị rồi gọi `GET /api/v1/cards/management-public-key` với Bearer token. Dùng khóa `publicKeyPem` trả về để cá nhân hóa applet trước khi bàn giao thẻ. Khi cấu hình `APP_MANAGEMENT_PRIVATE_KEY_PEM`, API tự dẫn xuất khóa công khai tương ứng. Với khóa dev sinh tạm, cần cấp lại khóa cho thẻ sau mỗi lần backend khởi động lại nếu muốn thử chức năng mở khóa PIN.
+
+Kịch bản tích hợp cũng thử nhập sai PIN ba lần, lấy lệnh mở khóa từ đúng cổng, chuyển lệnh xuống applet và gửi biên nhận có chữ ký về API. Ngày 05/12/2026, kịch bản này đạt trên jCardSim với PostgreSQL 16. Desktop của Duy cần gọi API khóa công khai khi cá nhân hóa thẻ để chạy cùng luồng trên giao diện.
+
 ## Chạy kiểm thử
 
 ```powershell

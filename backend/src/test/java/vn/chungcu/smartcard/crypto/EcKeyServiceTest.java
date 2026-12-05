@@ -92,6 +92,26 @@ class EcKeyServiceTest {
         String cmd = "SC1-UNBLOCK|992600d8-e667-49ed-a810-5a212f404402|DEMO-CARD-01|GATE-01|1";
         byte[] sig = provider.signAscii(cmd);
 
-        assertThat(ecKeyService.verifyDerSignature(provider.getEphemeralPublicKey().getEncoded(), cmd, sig)).isTrue();
+        assertThat(ecKeyService.verifyDerSignature(provider.getPublicKey().getEncoded(), cmd, sig)).isTrue();
+    }
+
+    @Test
+    void configuredManagementKeyExposesMatchingPublicKey() throws Exception {
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
+        generator.initialize(new ECGenParameterSpec("secp256r1"));
+        KeyPair pair = generator.generateKeyPair();
+        String encoded = java.util.Base64.getMimeEncoder(64, "\n".getBytes(StandardCharsets.US_ASCII))
+                .encodeToString(pair.getPrivate().getEncoded());
+        String privatePem = "-----BEGIN PRIVATE KEY-----\n" + encoded + "\n-----END PRIVATE KEY-----";
+        AppProperties properties = new AppProperties(
+                60, 8, new AppProperties.Cors(List.of("http://localhost:5173")),
+                new AppProperties.Management(privatePem, false),
+                new AppProperties.DemoSeed(false, "admin", "pw", "k1", "k2")
+        );
+        ManagementKeyProvider provider = new ManagementKeyProvider(properties);
+        String message = "SC1-UNBLOCK|992600d8-e667-49ed-a810-5a212f404402|DEMO-CARD-01|GATE-01|1";
+        byte[] signature = provider.signAscii(message);
+        assertThat(provider.getPublicKeyPem()).isEqualTo(EcKeyService.toSpkiPem(pair.getPublic()));
+        assertThat(ecKeyService.verifyDerSignature(provider.getPublicKey().getEncoded(), message, signature)).isTrue();
     }
 }

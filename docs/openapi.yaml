@@ -67,6 +67,33 @@ paths:
                   value:
                     code: UNAUTHENTICATED
                     message: Thiếu hoặc sai thông tin xác thực.
+  /cards/management-public-key:
+    get:
+      operationId: getManagementPublicKey
+      summary: Lấy khóa công khai quản trị để cá nhân hóa thẻ
+      description: Chỉ trạm cấp thẻ đã đăng nhập quản trị gọi. Khóa này xác minh lệnh SC1-UNBLOCK do backend ký. Đọc lại khi cấp thẻ mới hoặc sau khi đổi cấu hình khóa.
+      security:
+      - AdminBearer: []
+      responses:
+        '200':
+          description: Khóa quản trị hiện hành.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ManagementPublicKey'
+              examples:
+                sample:
+                  value:
+                    algorithm: ECDSA_P256_SHA256
+                    publicKeyPem: |
+                      -----BEGIN PUBLIC KEY-----
+                      MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE5wcuKugXxtjhFxLEe+WpfJqktoyE
+                      uef+wBBab8Q9zGMTFwHvJzyFgbLzwqjMLliGu5CcJLphHHB8rA8Xp0fgzg==
+                      -----END PUBLIC KEY-----
+        '401':
+          description: Thiếu hoặc sai thông tin xác thực.
+        '403':
+          description: Tài khoản không có quyền quản trị.
   /cards:
     post:
       operationId: issueCard
@@ -1109,6 +1136,18 @@ components:
       name: X-Gate-Key
       description: Bí mật được cấp riêng cho thiết bị cổng.
   schemas:
+    ManagementPublicKey:
+      type: object
+      additionalProperties: false
+      properties:
+        algorithm:
+          const: ECDSA_P256_SHA256
+        publicKeyPem:
+          type: string
+          description: Khóa EC P-256 ở dạng SPKI PEM.
+      required:
+      - algorithm
+      - publicKeyPem
     Error:
       type: object
       additionalProperties: false
