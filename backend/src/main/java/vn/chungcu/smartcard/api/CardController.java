@@ -21,6 +21,7 @@ import vn.chungcu.smartcard.api.dto.CardDtos.CardPageResponse;
 import vn.chungcu.smartcard.api.dto.CardDtos.CardResponse;
 import vn.chungcu.smartcard.api.dto.CardDtos.IssueCardRequest;
 import vn.chungcu.smartcard.api.dto.CardDtos.StatusUpdateRequest;
+import vn.chungcu.smartcard.crypto.ManagementKeyProvider;
 import vn.chungcu.smartcard.security.AuthPrincipal.AdminPrincipal;
 import vn.chungcu.smartcard.service.CardService;
 
@@ -30,9 +31,19 @@ import vn.chungcu.smartcard.service.CardService;
 public class CardController {
 
     private final CardService cardService;
+    private final ManagementKeyProvider managementKeyProvider;
 
-    public CardController(CardService cardService) {
+    public CardController(CardService cardService, ManagementKeyProvider managementKeyProvider) {
         this.cardService = cardService;
+        this.managementKeyProvider = managementKeyProvider;
+    }
+
+    public record ManagementPublicKeyResponse(String algorithm, String publicKeyPem) {}
+
+    @GetMapping("/management-public-key")
+    public ManagementPublicKeyResponse managementPublicKey() {
+        return new ManagementPublicKeyResponse(
+                "ECDSA_P256_SHA256", managementKeyProvider.getPublicKeyPem());
     }
 
     @PostMapping
