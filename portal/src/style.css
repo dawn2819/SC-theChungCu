@@ -35,4 +35,9 @@ th,td{padding:16px 20px;border-bottom:1px solid #edf0eb}
 .allowed{background:#e0f3ea;color:#207358}.denied{background:#fff0e5;color:#a65227}
 .empty{text-align:center;color:#71857e;padding:35px}.pagination{display:flex;gap:15px;align-items:center;justify-content:flex-end;padding:16px 23px;font-size:13px}
 .error{position:fixed;bottom:20px;right:20px;max-width:420px;background:#a93c32;color:white;padding:14px 18px;border-radius:8px;box-shadow:0 8px 30px #0002}
+.tabs{display:flex;gap:25px;border-bottom:1px solid #d7ded8;margin-top:20px}
+.tabs button{border:0;border-bottom:3px solid transparent;background:none;color:#667f77;padding:14px 2px;font-weight:600}
+.tabs button.active{border-color:#17695d;color:#17695d}
+.filters{grid-template-columns:minmax(220px,1fr) repeat(4,minmax(140px,170px)) auto}
+.card-filters{grid-template-columns:minmax(220px,1fr) 170px auto}
 @media(max-width:760px){.shell{padding:22px 16px 60px}h1{font-size:32px}.filters{grid-template-columns:1fr 1fr}.filters label:first-child{grid-column:1/-1}.filters button{grid-column:1/-1}.login-card{margin:40px auto;padding:25px}}
