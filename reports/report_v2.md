@@ -1,26 +1,35 @@
 # Báo cáo v2 — Tiến độ, review mã và hướng dẫn demo
 
-**Cập nhật lúc 12:21 ngày 05/12/2026 (UTC+7).** Nhóm đã ghép đủ mã của bốn thành viên. Người trình diễn có thể cấp thẻ giả lập, quẹt vào và ra trên desktop, rồi tra đúng hai lượt trên portal. Phần mở PIN đã chạy xuyên suốt qua trình tích hợp. Mốc tuần 2 còn chờ desktop yêu cầu người dùng nhập lại PIN ở từng lượt. Việc nghiệm thu đầu đọc, thẻ thật và khóa điện vẫn còn mở.
+**Cập nhật ngày 05/12/2026 sau bản desktop mới.** Duy (tài khoản hpdii) đã đẩy [commit 1126136](https://github.com/dawn2819/SC-theChungCu/commit/1126136ef4919cbcf899be36b0ecaecdf21ccf28) trực tiếp lên main. Bản cục bộ đã cập nhật bằng fast-forward. Đã biên dịch thành công mã desktop và applet dùng trong desktop với JDK 17 cùng jCardSim. Lần rà soát này chưa chạy nghiệm thu giao diện của bản mới hoặc thử đầu đọc vật lý.
 
 **Demo trên máy đang dùng** có portal tại [localhost:5001](http://localhost:5001), ô API Base URL trên desktop dùng `http://localhost:5000/api/v1`, và PostgreSQL trong container `sc-demo-ready` dùng cổng 5002. Mục 5 hướng dẫn dựng một môi trường riêng khi cần chạy lại từ đầu.
 
 ## 1. Trạng thái các nhánh trên GitHub
 
-Sau khi fetch, main cục bộ và main trên GitHub cùng ở `c9288b3`. So với bản đã nghiệm thu `53efd54`, commit này chỉ thêm báo cáo. Đã đếm commit có trên từng nhánh thành viên mà main còn thiếu bằng `git rev-list --count main..origin/tv/<tên-nhánh>`.
+GitHub có 5 nhánh. Commit mới thay đổi 6 tệp trong desktop. Bốn nhánh cá nhân vẫn đã được ghép đủ vào main.
 
 | Nhánh | Commit khi kiểm tra | Commit main còn thiếu | Phần đã ghép |
 | --- | --- | ---: | --- |
-| main | c9288b3 | — | Chứa bản demo v2 và biên bản kiểm thử. |
+| main | 1126136 | — | Nhận trực tiếp bản desktop mới của Duy. |
 | tv/vu-van-dang | 40a5ec8 | 0 | API khóa công khai quản trị và kịch bản mở PIN xuyên applet/backend, ghép tại 267179f. |
 | tv/nguyen-dinh-tan | d2742c4 | 0 | Thẻ giả lập nhận khóa quản trị dùng chung, công cụ sinh khóa và kiểm thử, ghép tại f405ad6. |
 | tv/ta-duc-phuc | 7799e91 | 0 | Danh sách thẻ, lọc theo trạng thái và khoảng giờ, cấu hình địa chỉ backend, ghép tại 53efd54. |
-| tv/ha-phuong-duy | 65609b6 | 0 | Desktop Swing cấp thẻ và quẹt qua API, ghép qua PR #3 tại 4e8a15c. |
+| tv/ha-phuong-duy | 65609b6 | 0 | Bản đầu đã ghép qua PR #3. Nhánh cá nhân chưa di chuyển sau lần Duy đẩy thẳng lên main. |
 
-Cả bốn nhánh đều đã nằm trong lịch sử main nên lần rà soát này chỉ cần cập nhật tài liệu. Kết quả kiểm thử ở mục 3 thuộc lần nghiệm thu trên đúng phiên bản mã ứng dụng này.
+### Desktop mới có gì và còn vướng ở đâu
+
+| Chức năng | Kết quả đọc mã tại 1126136 và điều cần kiểm tra khi demo |
+| --- | --- |
+| Quẹt thẻ | Ô PIN bắt đầu trống, bị xóa khi quẹt và sau đổi PIN. Bấm khi chưa nhập bị chặn. Desktop hiển thị eventId và xét kết quả trên tác vụ nền. Cần thử IN, bấm OUT khi để trống rồi nhập lại để nghiệm thu. Khi phản hồi thiếu eventId, client hiện tự điền mã yêu cầu, nên phép đối chiếu chưa phát hiện được trường bị thiếu. |
+| Sai PIN hoặc mất mạng | Đã có hàng đợi trên đĩa, nút đồng bộ và cơ chế gửi lại verify. Desktop gửi log bù dưới dạng một mảng bọc trong trường events, trong khi API nhận từng OfflineSyncRequest ở cấp ngoài cùng. Cần thống nhất cấu trúc và kiểm tra từng biên nhận trước khi nghiệm thu. |
+| Mở PIN từ xa | Đã có nút lấy lệnh, chuyển xuống thẻ và gửi biên nhận. Desktop đọc trường signature trong khi backend trả commandSignature, và ACK của desktop thiếu outcome. SimCardTransport có nhận khóa công khai nhưng khi connect vẫn tạo SimCardBridge mà không truyền khóa đó. Cần sửa cả định dạng thông điệp lẫn bước cá nhân hóa trước khi trình diễn qua giao diện. |
+| Đầu đọc thật | Đã có PcscCardTransport để liệt kê đầu đọc, chọn applet và truyền APDU. Chưa có biên bản chạy trên thẻ đã nạp applet và đầu đọc vật lý. |
+
+Nguồn đối chiếu gồm [client desktop](../desktop/src/vn/chungcu/desktop/BackendApiClient.java), [kết nối giả lập](../desktop/src/vn/chungcu/desktop/SimCardTransport.java), [API gửi bù](../backend/src/main/java/vn/chungcu/smartcard/api/AccessController.java) và [trình tích hợp mở PIN đã chạy thành công](../backend/integration/AppletBackendDemo.java).
 
 [Kho GitHub](https://github.com/dawn2819/SC-theChungCu) · [Báo cáo v1](../report_v1.md)
 
-## 2. Hiện đã có gì
+## 2. Phạm vi bản đã nghiệm thu trước commit 1126136
 
 | Thành phần | Có thể sử dụng | Còn thiếu |
 | --- | --- | --- |
@@ -31,7 +40,7 @@ Cả bốn nhánh đều đã nằm trong lịch sử main nên lần rà soát 
 
 Dữ liệu cư dân nằm trên thẻ gồm maCD, maphong, hoten, sdt, biensoxe. Backend quản lý định danh kỹ thuật cardId, khóa công khai, trạng thái và nhật ký. Desktop hiện dùng Java Swing, khác với lựa chọn JavaFX ghi trong kế hoạch ban đầu. Đằng cần chốt Swing cho phiên bản demo và cập nhật quyết định kỹ thuật trong kế hoạch nhóm.
 
-## 3. Kết quả chạy trên bản hợp nhất
+## 3. Kết quả nghiệm thu trước bản desktop mới (53efd54)
 
 Môi trường kiểm tra gồm Windows, JDK 17.0.14, Node 24.11.1, PostgreSQL 16 trong container riêng, jCardSim 3.0.5 đã vá và Chromium chạy tự động. Backend thử ở cổng 18083, portal ở localhost:5173. CSDL kiểm tra tách khỏi CSDL demo đang có trên máy.
 
@@ -56,7 +65,7 @@ Bằng chứng mới từ trình tích hợp, thẻ **SIM-5e7d801a-8072-4636**, 
 
 Đã đối chiếu hai eventId với PostgreSQL và văn bản hiển thị trong trình duyệt. CSDL kiểm tra được thu hồi sau khi lập biên bản, nên chạy lại sẽ tạo mã mới. Ca P06 sửa hồ sơ/đổi PIN/rút cắm đã đạt trên desktop ở v1. V2 chạy lại bộ kiểm thử applet bao phủ hành vi này, còn thao tác P06 qua giao diện được ghi nhận từ v1.
 
-## 4. Review logic và đầu việc còn mở
+## 4. Biên bản review bản trước (53efd54) — xem mục 1 để biết tình trạng mới
 
 ### R1 — Desktop giữ PIN giữa các lượt, cần sửa trước nghiệm thu tuần 2
 
@@ -199,10 +208,10 @@ Bộ test backend dùng PostgreSQL tạm qua Testcontainers. Trình tích hợp 
 | --- | --- | --- | --- |
 | 1 · Chuẩn bị | Đằng | Khởi động CSDL/backend, kiểm tra địa chỉ API hai giao diện, đăng nhập portal. | Hai màn hình dùng cùng dữ liệu. |
 | 2 · Cấp thẻ | Duy | Kết nối thẻ ảo mã mới, đăng nhập admin, đăng ký và ghi đủ hồ sơ. | Thẻ hiện trong danh sách ACTIVE trên portal sau Làm mới. |
-| 3 · Vào/ra | Duy + Phúc | Chọn IN, gõ PIN, quẹt. Chọn OUT, chủ động xóa và gõ lại PIN rồi quẹt. Phúc lọc mã thẻ. | Hai dòng đúng chiều, cổng và kết quả. Thao tác nhập lại là bước người demo tự làm tới khi R1 được sửa. |
+| 3 · Vào/ra | Duy + Phúc | Chọn IN, gõ PIN, quẹt. Chọn OUT, bấm khi để trống để kiểm tra bị chặn rồi nhập lại PIN và quẹt. Phúc lọc mã thẻ. | Hai dòng đúng chiều, cổng và kết quả. Đối chiếu eventId hiện trên desktop với portal. |
 | 4 · Tra cứu | Phúc | Lọc IN, OUT, kết quả và khoảng giờ Việt Nam. Đặt khoảng trước lúc quẹt. | Một dòng mỗi chiều, khoảng ngoài sự kiện trả rỗng. |
 | 5 · Hồ sơ/PIN | Tấn + Duy | Sửa biển số, ghi thẻ, đổi PIN, rút/cắm giả lập, thử PIN cũ rồi PIN mới. | PIN cũ bị từ chối, PIN mới đọc đúng 5 trường và biển số vừa sửa. |
-| 6 · Mở PIN bằng trình tích hợp | Đằng + Tấn | Chạy lệnh mục 5.6, trình bày hai dòng PASS và cardId mới, Phúc tra hai lượt của thẻ đó. | Chống gửi lại đạt, khóa sau 3 lần sai, mở PIN và ACK thành công. Màn hình desktop/portal chưa cung cấp thao tác mở PIN. |
+| 6 · Mở PIN bằng trình tích hợp | Đằng + Tấn | Chạy lệnh mục 5.6, trình bày hai dòng PASS và cardId mới, Phúc tra hai lượt của thẻ đó. | Chống gửi lại đạt, khóa sau 3 lần sai, mở PIN và ACK thành công. Desktop mới đã có nút mở PIN nhưng còn các lỗi tích hợp ở mục 1. Portal chưa có màn hình tạo yêu cầu. |
 
 Có thể trình diễn khóa quản trị bằng API trong khi giao diện chưa có nút. Sau khi đã cấp thẻ bằng desktop, thay mã thẻ trong cửa sổ PowerShell sau.
 
@@ -233,13 +242,13 @@ Invoke-RestMethod "$api/cards/$cardId/status" -Method Patch -Headers $auth -Cont
 | Portal báo lỗi xác thực sau thời gian dài | Bấm Đăng xuất và đăng nhập lại, hoặc tải lại trang. Ghi nhận R4 còn mở. |
 | Đăng ký thẻ trùng hoặc chữ ký sai sau kết nối lại | Tạo mã thẻ mới, đăng ký khóa từ đúng thẻ mới. Seed DEMO-CARD-01 có khóa riêng, không khớp thẻ giả lập mới mang cùng tên. |
 | Mở PIN trả 6982 | Kiểm tra khóa công khai lúc cá nhân hóa. Desktop hiện vẫn có R3. Dùng trình tích hợp để trình diễn luồng đã ghép. |
-| UI desktop đứng khi mạng chậm | Chờ timeout hoặc khôi phục kết nối. R5 cần xử lý tác vụ nền. |
+| UI desktop đứng khi mạng chậm | Chờ timeout hoặc khôi phục kết nối. Luồng quẹt mới đã chạy nền, cần kiểm tra riêng khi bấm đồng bộ thủ công. |
 
 Kết thúc demo bằng Ctrl+C trong cửa sổ backend và portal, đóng desktop, rồi chạy docker stop sc-demo-v2. Volume sc_demo_v2_data giữ lại dữ liệu cho buổi sau. Container kiểm thử của lần nghiệm thu v2 đã được thu hồi. Container sc-demo-ready phục vụ buổi demo trên cổng 5002.
 
 ## 8. Việc lead cần chốt tiếp theo
 
-1. **Đằng + Duy** ưu tiên R1 và R2, ghi hai mã lượt mới để Phúc đối chiếu. Sau khi đạt mới chốt tuần 2.
+1. **Đằng + Duy** kiểm thử luồng nhập lại PIN mới và sửa định dạng log gửi bù, ghi hai mã lượt mới để Phúc đối chiếu. Sau khi đạt mới chốt tuần 2.
 2. **Duy + Tấn** ghép SimulatedCard và khóa quản trị vào desktop, bổ sung nhận lệnh/ACK. Đằng hỗ trợ API.
 3. **Phúc** sửa phiên đăng nhập, làm màn hình khóa quản trị và yêu cầu mở PIN. Bộ lọc thời gian và danh sách thẻ đã có và đã chạy.
 4. **Đằng** cập nhật lựa chọn desktop Swing, chốt cổng/CSDL/khóa dùng chung, tổ chức nghiệm thu P01–P06. P02/P03 cần đủ giao diện, P04 còn thiếu hàng đợi/gửi bù, P05 cần kịch bản chữ ký sai được ghi nhận, P06 có bằng chứng v1 và kiểm thử applet v2.
