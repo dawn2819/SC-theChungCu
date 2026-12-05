@@ -38,6 +38,30 @@ Thẻ được cá nhân hóa một lần, lúc cài applet tại trạm phát h
 
 Với P-256, 65 byte SEC1 chính là 65 byte cuối của khóa SPKI DER mà backend in ra. Khi cài, thẻ tự sinh cặp khóa ECDSA P-256, bí mật thiết bị 32 byte, salt 16 byte và tiền tố IV 4 byte. Cài không có tham số thì thẻ ở trạng thái mới: GET_INFO trả `01 00 00 00`, các lệnh còn lại trả `6985`.
 
+## Thẻ giả lập cho desktop và khóa quản trị dùng chung
+
+Lệnh mở khóa PIN chỉ chạy được khi thẻ được cá nhân hóa bằng đúng khóa công khai quản trị của backend. Nếu backend sinh khóa tạm mỗi lần khởi động, hoặc desktop dựng thẻ bằng khóa ngẫu nhiên, thẻ sẽ trả `6982` cho mọi lệnh `SC1-UNBLOCK`.
+
+1. **Sinh một cặp khóa dev dùng chung.** Chỉ làm một lần, ở máy chạy backend, từ thư mục `applet`:
+
+   ```powershell
+   java tools\TaoKhoaQuanTri.java
+   ```
+
+   Lệnh ghi `khoa/quanTri-rieng.pem` (PKCS#8, chỉ cho backend) và `khoa/quanTri-congKhai.pem` (SPKI, cho thẻ). Thư mục `khoa/` nằm trong `.gitignore`, không commit khóa riêng. Nếu đã có khóa, lệnh từ chối ghi đè, vì đổi khóa thì các thẻ đã cấp không nhận lệnh mở khóa nữa.
+2. **Backend.** Trước khi chạy `mvnw spring-boot:run`, đặt `$env:APP_MANAGEMENT_PRIVATE_KEY_PEM = Get-Content -Raw <đường dẫn quanTri-rieng.pem>`.
+3. **Desktop.** Đặt `$env:SC_ADMIN_PUBLIC_KEY_FILE = <đường dẫn quanTri-congKhai.pem>`, rồi dựng thẻ bằng `vn.chungcu.smartcard.sim.SimulatedCard`, không dùng `TestCard` của bộ kiểm thử:
+
+   ```java
+   SimulatedCard card = new SimulatedCard(cardId, SimulatedCard.adminPublicKeyFromEnvironment(), pin);
+   byte[] response = card.transmit(apdu);   // APDU nguyên dạng, trả dữ liệu kèm SW1 SW2
+   card.reinsert();                         // rút thẻ rồi cắm lại
+   ```
+
+   Khóa công khai nhận dạng PEM, Base64 SPKI hoặc hex SEC1. Thứ tự đọc là thuộc tính JVM `sc.admin.publicKey`, rồi biến `SC_ADMIN_PUBLIC_KEY_PEM`, rồi tệp do `sc.admin.publicKeyFile` hoặc `SC_ADMIN_PUBLIC_KEY_FILE` chỉ tới. Chưa cấu hình thì báo lỗi rõ ràng, không tự sinh khóa ngẫu nhiên. Khi biên dịch desktop, thêm `applet\simn\chungcu\smartcard\sim\SimulatedCard.java` vào danh sách nguồn. Lớp này nằm ngoài `src/` để không lẫn vào bản CAP của thẻ thật.
+
+Thẻ thật dùng cùng khóa công khai này trong tham số `--params` lúc cài (xem mục Cá nhân hóa).
+
 ## Bảng lệnh APDU
 
 AID `F0 53 43 43 01 01`. Lệnh chọn: `00 A4 04 00 06 F0 53 43 43 01 01 00`. Các lệnh dưới đây dùng CLA `80`, P2 `00` và short APDU; khi chờ dữ liệu, đặt Le `00`.
@@ -100,7 +124,7 @@ PIN sai định dạng (`6700`, `6A80`) không bị trừ lượt thử.
 
 ## Ca kiểm thử (`test.bat`)
 
-Kết quả hiện tại trên jCardSim 3.0.5 đã vá: **235 kiểm tra đạt, 0 lỗi**.
+Kết quả hiện tại trên jCardSim 3.0.5 đã vá: **262 kiểm tra đạt, 0 lỗi**.
 
 | Nhóm | Kiểm tra |
 | --- | --- |
@@ -112,6 +136,7 @@ Kết quả hiện tại trên jCardSim 3.0.5 đã vá: **235 kiểm tra đạt,
 | Hồ sơ | Tên tiếng Việt, biển số rỗng, hồ sơ 185 byte; 13 kiểu hồ sơ sai đều bị từ chối và giữ nguyên hồ sơ cũ |
 | Nghiệm thu | Sửa biển số → đổi PIN → rút/cắm → PIN cũ bị từ chối, PIN mới đọc đủ 5 trường |
 | Mở khóa PIN | Biên nhận xác minh được bằng khóa của thẻ; gửi lại trả đúng biên nhận cũ; số thứ tự cũ, sai chữ ký, sai thẻ, số sai định dạng bị từ chối; số tối đa 4294967295 |
+| Thẻ giả lập cho desktop | `SimulatedCard` nhận khóa PEM của backend; khóa riêng PKCS#8 PEM ký lệnh như backend thì mở khóa được, biên nhận xác minh được; khóa khác bị `6982`; đọc khóa từ PEM, Base64, hex, thuộc tính JVM và tệp; từ chối điểm ngoài đường cong, khóa P-384, PIN và mã thẻ sai |
 | Ngẫu nhiên | Hai thẻ có khóa khác nhau; hai chữ ký cùng thông điệp khác nhau; `r` khác tọa độ X của khóa công khai |
 | Mật mã | HMAC, PBKDF2 (1 đến 10.000 vòng) và AES-GCM (nhiều độ dài AAD và dữ liệu, kể cả rỗng) khớp `javax.crypto`; sửa một byte thì giải mã bị từ chối |
 
@@ -119,4 +144,4 @@ Kết quả hiện tại trên jCardSim 3.0.5 đã vá: **235 kiểm tra đạt,
 
 - **Thẻ thật.** Cần kiểm tra thẻ hỗ trợ `ALG_ECDSA_SHA_256`, `ALG_EC_FP` 256 bit, `ALG_SHA_256` và AES-128 (tức Java Card từ 3.0.1). Cần đổi sang CAP bằng Java Card SDK, ví dụ qua [ant-javacard](https://github.com/martinpaljak/ant-javacard), và cài bằng [GlobalPlatformPro](https://github.com/martinpaljak/GlobalPlatformPro) với tham số `--params` theo mục Cá nhân hóa.
 - **Thời gian PBKDF2.** Với 10.000 vòng, mỗi lần dẫn xuất khóa tốn khoảng 40.000 lần nén SHA-256; trên thẻ thật có thể mất hàng chục giây. Nếu vượt thời gian chờ, nhóm cần chốt số vòng thấp hơn (hằng `PBKDF2_ITERATIONS`) hoặc trình diễn trên giả lập.
-- **Khóa quản trị cố định.** Backend hiện sinh khóa quản trị mới mỗi lần khởi động nếu chưa cấu hình `APP_MANAGEMENT_PRIVATE_KEY_PEM`. Thẻ cần một khóa cố định để nhận lệnh mở khóa PIN.
+- **Khóa quản trị cho bản demo chung.** Đã có công cụ sinh khóa và `SimulatedCard` (mục *Thẻ giả lập cho desktop*). Đằng cần chạy backend với `APP_MANAGEMENT_PRIVATE_KEY_PEM`, và Duy cần chuyển `SimCardBridge` sang `SimulatedCard`. Nếu không, lệnh mở khóa PIN của backend vẫn bị thẻ giả lập từ chối.

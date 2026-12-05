@@ -3,6 +3,13 @@ package vn.chungcu.smartcard.applet;
 import com.licel.jcardsim.smartcardio.CardSimulator;
 import com.licel.jcardsim.utils.AIDUtil;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.KeyFactory;
+import java.security.KeyPairGenerator;
+import java.security.PrivateKey;
+import java.security.spec.ECGenParameterSpec;
+import java.security.spec.PKCS8EncodedKeySpec;
 import java.security.KeyPair;
 import java.security.SecureRandom;
 import java.util.Arrays;
@@ -15,6 +22,7 @@ import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 import javax.smartcardio.CommandAPDU;
 import javax.smartcardio.ResponseAPDU;
+import vn.chungcu.smartcard.sim.SimulatedCard;
 
 /**
  * Bộ kiểm thử applet trên jCardSim. Chạy: {@code test.bat} (hoặc xem README).
@@ -60,6 +68,7 @@ public final class AppletTest {
         changePinRejectsBadPin();
         unblockPin();
         unblockRejections();
+        simulatedCardWithBackendKey();
         cryptoMatchesJdk();
         randomness();
         timing();
@@ -440,6 +449,116 @@ public final class AppletTest {
         sig[sig.length - 1] ^= 0x01;
         expectSw(card.send(0x50, 0, TestCard.unblockData(cmd, sig)), 0x6982);
         check("lượt thử không đổi sau các lệnh bị từ chối", card.send(0x10, 0, (byte[]) null).getData()[2] == 2);
+    }
+
+    /**
+     * Thẻ giả lập cho desktop: cá nhân hóa bằng khóa công khai PEM của backend; backend ký lệnh
+     * bằng khóa riêng PKCS#8 PEM như ManagementKeyProvider; mọi APDU gửi dạng byte thô.
+     */
+    private void simulatedCardWithBackendKey() throws Exception {
+        begin("SimulatedCard nhận khóa quản trị PEM của backend, mở khóa PIN đầu-cuối");
+        KeyPair backend = TestCard.newP256KeyPair();
+        String pubPem = pem("PUBLIC KEY", backend.getPublic().getEncoded());
+        String privPem = pem("PRIVATE KEY", backend.getPrivate().getEncoded());
+        PrivateKey signer = KeyFactory.getInstance("EC").generatePrivate(new PKCS8EncodedKeySpec(
+                Base64.getMimeDecoder().decode(privPem.replaceAll("-----[A-Z ]+-----", ""))));
+
+        SimulatedCard card = new SimulatedCard(CARD_ID, pubPem, PIN);
+        byte[] point = data(card.transmit(apdu(0x11, 0, null)));
+        check("đọc được khóa công khai thẻ", point.length == 65 && point[0] == 0x04);
+        check("PIN sai lần 1 còn 2", sw(card.transmit(apdu(0x20, 1, ascii("000000")))) == 0x63C2);
+        check("PIN sai lần 2 còn 1", sw(card.transmit(apdu(0x20, 1, ascii("000000")))) == 0x63C1);
+        check("PIN sai lần 3 khóa", sw(card.transmit(apdu(0x20, 1, ascii("000000")))) == 0x6983);
+        card.reinsert();
+        check("vẫn khóa sau khi rút thẻ", sw(card.transmit(apdu(0x20, 1, ascii(PIN)))) == 0x6983);
+
+        // Khóa ngẫu nhiên như SimCardBridge cũ: thẻ từ chối.
+        UUID requestId = UUID.randomUUID();
+        String command = "SC1-UNBLOCK|" + requestId + "|" + CARD_ID + "|" + GATE + "|1";
+        byte[] wrong = TestCard.adminSign(TestCard.newP256KeyPair().getPrivate(), command);
+        check("lệnh ký bằng khóa khác bị từ chối",
+                sw(card.transmit(apdu(0x50, 0, TestCard.unblockData(command, wrong)))) == 0x6982);
+
+        byte[] resp = card.transmit(apdu(0x50, 0, TestCard.unblockData(command, TestCard.adminSign(signer, command))));
+        check("lệnh của backend được chấp nhận", sw(resp) == 0x9000 && resp[0] == 0x01);
+        byte[] receipt = Arrays.copyOfRange(resp, 1, resp.length - 2);
+        check("backend xác minh được biên nhận", TestCard.backendVerify(point,
+                "SC1-ACK|" + requestId + "|" + CARD_ID + "|" + GATE + "|1|SUCCEEDED", receipt));
+        check("PIN đúng dùng lại được", sw(card.transmit(apdu(0x20, 1, ascii(PIN)))) == 0x9000);
+        String payload = "SC1|" + UUID.randomUUID() + "|" + "A".repeat(43) + "|" + CARD_ID + "|" + GATE + "|IN";
+        byte[] sig = card.transmit(apdu(0x40, 0, ascii(payload)));
+        check("ký lượt quẹt sau mở khóa", sw(sig) == 0x9000
+                && TestCard.backendVerify(point, payload, Arrays.copyOf(sig, sig.length - 2)));
+        check("ký lần hai không nhập PIN bị từ chối", sw(card.transmit(apdu(0x40, 0, ascii(payload)))) == 0x6982);
+
+        begin("SimulatedCard đọc khóa quản trị từ PEM, Base64, hex SEC1, thuộc tính JVM và tệp");
+        byte[] expected = TestCard.sec1Point(backend.getPublic());
+        check("PEM", Arrays.equals(SimulatedCard.parseAdminPublicKey(pubPem), expected));
+        check("PEM có \\n thoát", Arrays.equals(SimulatedCard.parseAdminPublicKey(pubPem.replace("\n", "\\n")), expected));
+        check("Base64 SPKI", Arrays.equals(SimulatedCard.parseAdminPublicKey(
+                Base64.getEncoder().encodeToString(backend.getPublic().getEncoded())), expected));
+        check("hex SEC1", Arrays.equals(SimulatedCard.parseAdminPublicKey(TestCard.HEX.formatHex(expected)), expected));
+        Path file = Files.createTempFile("sc-admin", ".pem");
+        try {
+            Files.writeString(file, pubPem);
+            System.setProperty("sc.admin.publicKeyFile", file.toString());
+            check("tệp", Arrays.equals(SimulatedCard.parseAdminPublicKey(SimulatedCard.adminPublicKeyFromEnvironment()), expected));
+            System.setProperty("sc.admin.publicKey", pubPem.replace("\n", "\\n"));
+            check("thuộc tính JVM được ưu tiên", Arrays.equals(
+                    SimulatedCard.parseAdminPublicKey(SimulatedCard.adminPublicKeyFromEnvironment()), expected));
+        } finally {
+            System.clearProperty("sc.admin.publicKeyFile");
+            System.clearProperty("sc.admin.publicKey");
+            Files.deleteIfExists(file);
+        }
+
+        begin("SimulatedCard từ chối khóa và tham số sai");
+        byte[] offCurve = expected.clone();
+        offCurve[64] ^= 0x01;
+        check("điểm không nằm trên đường cong", rejects(() -> new SimulatedCard(CARD_ID, offCurve, PIN)));
+        KeyPairGenerator p384 = KeyPairGenerator.getInstance("EC");
+        p384.initialize(new ECGenParameterSpec("secp384r1"));
+        String p384Pem = pem("PUBLIC KEY", p384.generateKeyPair().getPublic().getEncoded());
+        check("khóa P-384", rejects(() -> SimulatedCard.parseAdminPublicKey(p384Pem)));
+        check("chuỗi rác", rejects(() -> SimulatedCard.parseAdminPublicKey("khong-phai-khoa")));
+        check("khóa rỗng", rejects(() -> SimulatedCard.parseAdminPublicKey(" ")));
+        check("PIN 5 số", rejects(() -> new SimulatedCard(CARD_ID, pubPem, "12345")));
+        check("mã thẻ có '|'", rejects(() -> new SimulatedCard("A|B", pubPem, PIN)));
+        check("mã thẻ có dấu cách", rejects(() -> new SimulatedCard("DEMO CARD", pubPem, PIN)));
+        check("mã thẻ 33 ký tự", rejects(() -> new SimulatedCard("A".repeat(33), pubPem, PIN)));
+        check("mã thẻ 32 ký tự hợp lệ", new SimulatedCard("A".repeat(32), pubPem, PIN).cardId().length() == 32);
+        check("APDU quá ngắn", rejects(() -> card.transmit(new byte[] {(byte) 0x80, 0x10})));
+    }
+
+    private static String pem(String type, byte[] der) {
+        return "-----BEGIN " + type + "-----\n"
+                + Base64.getMimeEncoder(64, new byte[] {'\n'}).encodeToString(der)
+                + "\n-----END " + type + "-----\n";
+    }
+
+    private static byte[] apdu(int ins, int p1, byte[] data) {
+        return (data == null ? new CommandAPDU(0x80, ins, p1, 0, 256) : new CommandAPDU(0x80, ins, p1, 0, data, 256)).getBytes();
+    }
+
+    private static byte[] ascii(String s) {
+        return s.getBytes(StandardCharsets.US_ASCII);
+    }
+
+    private static int sw(byte[] r) {
+        return ((r[r.length - 2] & 0xFF) << 8) | (r[r.length - 1] & 0xFF);
+    }
+
+    private static byte[] data(byte[] r) {
+        return Arrays.copyOf(r, r.length - 2);
+    }
+
+    private static boolean rejects(Runnable r) {
+        try {
+            r.run();
+            return false;
+        } catch (IllegalArgumentException e) {
+            return true;
+        }
     }
 
     private void cryptoMatchesJdk() throws Exception {
