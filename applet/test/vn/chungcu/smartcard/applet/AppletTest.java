@@ -66,6 +66,7 @@ public final class AppletTest {
         acceptanceEditPlateChangePinReinsert();
         changePinWithoutProfile();
         changePinRejectsBadPin();
+        pinStoredAsHash();
         unblockPin();
         unblockRejections();
         simulatedCardWithBackendKey();
@@ -81,7 +82,7 @@ public final class AppletTest {
      * Ca này bắt lỗi đó nếu ai dùng jCardSim chưa vá (tools/patch).
      */
     private void randomness() {
-        begin("Mỗi thẻ có khóa riêng; chữ ký dùng số ngẫu nhiên mới, không lộ khóa");
+        begin("Mỗi thẻ tự sinh cặp khóa RSA riêng (bắt lỗi bộ sinh số không hạt giống của jCardSim)");
         TestCard a = personalized();
         TestCard b = personalized();
         byte[] pa = a.send(0x11, 0, (byte[]) null).getData();
@@ -93,15 +94,63 @@ public final class AppletTest {
         byte[] s1 = a.send(0x40, 0, payload).getData();
         a.verifyPin(1, PIN);
         byte[] s2 = a.send(0x40, 0, payload).getData();
-        check("hai chữ ký cùng thông điệp khác nhau", !Arrays.equals(s1, s2));
-        check("r của chữ ký khác tọa độ X của khóa công khai", !Arrays.equals(derR(s1), Arrays.copyOfRange(pa, 1, 33)));
+        // RSA PKCS#1 v1.5 là tất định: cùng khóa, cùng thông điệp thì cùng chữ ký.
+        check("chữ ký RSA tất định, dài 128 byte", Arrays.equals(s1, s2) && s1.length == 128);
+        check("hai thẻ có modulus khác nhau", !Arrays.equals(Arrays.copyOfRange(pa, 2, 130), Arrays.copyOfRange(pb, 2, 130)));
     }
 
-    /** Lấy r (32 byte, bỏ byte 00 đầu nếu có) từ chữ ký DER SEQUENCE { INTEGER r, INTEGER s }. */
-    private static byte[] derR(byte[] der) {
-        int len = der[3] & 0xFF;
-        byte[] r = Arrays.copyOfRange(der, 4, 4 + len);
-        return r.length > 32 ? Arrays.copyOfRange(r, r.length - 32, r.length) : r;
+    /** Soi bộ nhớ bền của thẻ: chỉ có băm SHA-256(bí mật thẻ || salt || PIN), không có PIN rõ. */
+    private void pinStoredAsHash() throws Exception {
+        begin("PIN lưu dạng băm có salt: không thấy PIN trong bộ nhớ thẻ, đổi PIN thì băm và salt đổi");
+        TestCard card = personalized();
+        byte[] hashes = ((byte[]) card.field("slotPinHash")).clone();
+        byte[] salts = ((byte[]) card.field("slotSalt")).clone();
+        byte[] secret = (byte[]) card.field("deviceSecret");
+        byte active = (byte) card.field("activeSlot");
+        check("không còn trường PIN rõ", !hasField("slotPin"));
+        check("PIN không xuất hiện trong vùng băm", indexOf(hashes, ascii(PIN)) < 0);
+        byte[] expect = java.security.MessageDigest.getInstance("SHA-256").digest(concat(secret,
+                Arrays.copyOfRange(salts, active * 16, active * 16 + 16), ascii(PIN)));
+        check("băm khớp SHA-256(bí mật || salt || PIN)",
+                Arrays.equals(expect, Arrays.copyOfRange(hashes, active * 32, active * 32 + 32)));
+
+        TestCard other = personalized();
+        byte[] otherHash = (byte[]) other.field("slotPinHash");
+        check("hai thẻ cùng PIN có băm khác nhau", !Arrays.equals(
+                Arrays.copyOfRange(hashes, active * 32, active * 32 + 32), Arrays.copyOfRange(otherHash, 0, 32)));
+
+        expectSw(card.verifyPin(4, PIN), 0x9000);
+        expectSw(card.send(0x21, 0, "654321"), 0x9000);
+        byte now = (byte) card.field("activeSlot");
+        byte[] newHashes = (byte[]) card.field("slotPinHash");
+        byte[] newSalts = (byte[]) card.field("slotSalt");
+        check("đổi PIN tạo salt mới", !Arrays.equals(Arrays.copyOfRange(newSalts, now * 16, now * 16 + 16),
+                Arrays.copyOfRange(salts, active * 16, active * 16 + 16)));
+        check("PIN mới cũng không lưu rõ", indexOf(newHashes, ascii("654321")) < 0);
+        expectSw(card.verifyPin(1, "654321"), 0x9000);
+        expectSw(card.verifyPin(1, PIN), 0x63C2);
+    }
+
+    private static boolean hasField(String name) {
+        try {
+            AccessCardApplet.class.getDeclaredField(name);
+            return true;
+        } catch (NoSuchFieldException e) {
+            return false;
+        }
+    }
+
+    private static int indexOf(byte[] haystack, byte[] needle) {
+        outer:
+        for (int i = 0; i + needle.length <= haystack.length; i++) {
+            for (int j = 0; j < needle.length; j++) {
+                if (haystack[i + j] != needle[j]) {
+                    continue outer;
+                }
+            }
+            return i;
+        }
+        return -1;
     }
 
     private void newCard() {
@@ -131,8 +180,9 @@ public final class AppletTest {
 
         r = card.send(0x11, 0, (byte[]) null);
         expectSw(r, 0x9000);
-        check("khóa công khai 65 byte, bắt đầu 04", r.getData().length == 65 && r.getData()[0] == 0x04);
-        check("khóa bọc được thành SPKI P-256", parsesAsSpki(r.getData()));
+        check("khóa công khai RSA-1024: 00 80 || modulus 128 || số mũ", r.getData().length > 130
+                && r.getData()[0] == 0 && (r.getData()[1] & 0xFF) == 128);
+        check("khóa bọc được thành SPKI RSA", parsesAsSpki(r.getData()));
 
         expectSw(card.send(0x10, 1, (byte[]) null), 0x6A86);
         expectSw(card.sim.transmitCommand(new CommandAPDU(0x80, 0x10, 0, 1, 256)), 0x6A86);
@@ -151,7 +201,7 @@ public final class AppletTest {
         ResponseAPDU r = card.send(0x40, 0, payload);
         expectSw(r, 0x9000);
         byte[] sig = r.getData();
-        check("chữ ký DER (30 ..), dài 8–72 byte", sig.length >= 8 && sig.length <= 72 && sig[0] == 0x30);
+        check("chữ ký RSA-SHA256 dài 128 byte", sig.length == 128);
         check("backend xác minh được bản gốc", TestCard.backendVerify(point, payload, sig));
         check("backend từ chối bản đổi chiều OUT", !TestCard.backendVerify(point, payload.replace("|IN", "|OUT"), sig));
         check("backend từ chối bản đổi cổng",
@@ -465,7 +515,7 @@ public final class AppletTest {
 
         SimulatedCard card = new SimulatedCard(CARD_ID, pubPem, PIN);
         byte[] point = data(card.transmit(apdu(0x11, 0, null)));
-        check("đọc được khóa công khai thẻ", point.length == 65 && point[0] == 0x04);
+        check("đọc được khóa công khai RSA của thẻ", point.length > 130 && (point[1] & 0xFF) == 128);
         check("PIN sai lần 1 còn 2", sw(card.transmit(apdu(0x20, 1, ascii("000000")))) == 0x63C2);
         check("PIN sai lần 2 còn 1", sw(card.transmit(apdu(0x20, 1, ascii("000000")))) == 0x63C1);
         check("PIN sai lần 3 khóa", sw(card.transmit(apdu(0x20, 1, ascii("000000")))) == 0x6983);
@@ -674,9 +724,8 @@ public final class AppletTest {
 
     private static boolean parsesAsSpki(byte[] point) {
         try {
-            java.security.KeyFactory.getInstance("EC")
-                    .generatePublic(new java.security.spec.X509EncodedKeySpec(TestCard.spkiDer(point)));
-            return true;
+            return "RSA".equals(java.security.KeyFactory.getInstance("RSA")
+                    .generatePublic(new java.security.spec.X509EncodedKeySpec(TestCard.spkiDer(point))).getAlgorithm());
         } catch (Exception e) {
             return false;
         }

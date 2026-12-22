@@ -6,12 +6,15 @@ import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.security.KeyFactory;
 import java.security.PublicKey;
 import java.security.interfaces.ECPublicKey;
 import java.security.spec.ECPoint;
 import java.security.spec.X509EncodedKeySpec;
 import java.util.Base64;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -34,10 +37,56 @@ public class SimCardTransport implements CardTransport {
     }
 
     /**
-     * Các thẻ giả lập đã tạo trong lượt chạy ứng dụng, theo mã thẻ. Cắm lại cùng mã thẻ phải gặp lại
+     * Các thẻ giả lập đang nạp trong bộ nhớ, theo mã thẻ; thẻ đã cấp còn được lưu ra đĩa. Cắm lại cùng mã thẻ phải gặp lại
      * đúng thẻ đó (hồ sơ, PIN, số lượt PIN còn lại), không phải một thẻ trắng mới cài.
      */
     private static final Map<String, SimCardBridge> CARDS = new ConcurrentHashMap<>();
+
+    /** Hủy hẳn một thẻ giả lập chưa dùng. */
+    public static void forget(String cardId) {
+        CARDS.remove(cardId);
+        try {
+            Files.deleteIfExists(file(cardId));
+        } catch (Exception e) {
+            System.err.println("Không xóa được thẻ giả lập " + cardId + ": " + e.getMessage());
+        }
+    }
+
+    /** Mã các thẻ giả lập đã lưu, thẻ dùng gần nhất đứng cuối. */
+    public static List<String> savedIds() {
+        try (var files = Files.list(directory())) {
+            return files.filter(path -> path.toString().endsWith(".card"))
+                    .sorted(Comparator.comparingLong(path -> path.toFile().lastModified()))
+                    .map(path -> path.getFileName().toString().replace(".card", ""))
+                    .toList();
+        } catch (Exception e) {
+            return List.of();
+        }
+    }
+
+    /** Giữ thẻ giả lập qua các lần mở ứng dụng. Không làm gì nếu mã này không phải thẻ giả lập. */
+    public static void persist(String cardId) {
+        SimCardBridge card = CARDS.get(cardId);
+        if (card == null) {
+            return;
+        }
+        try {
+            Files.createDirectories(directory());
+            Path temp = directory().resolve(cardId + ".tmp");
+            Files.write(temp, card.snapshot(cardId));
+            Files.move(temp, file(cardId), StandardCopyOption.REPLACE_EXISTING);
+        } catch (Exception e) {
+            System.err.println("Không lưu được thẻ giả lập " + cardId + ": " + e.getMessage());
+        }
+    }
+
+    private static Path directory() {
+        return Path.of(System.getProperty("user.home"), ".sc-thechungcu", "sim-cards");
+    }
+
+    private static Path file(String cardId) {
+        return directory().resolve(cardId + ".card");
+    }
 
     @Override
     public void connect() {
@@ -46,6 +95,13 @@ public class SimCardTransport implements CardTransport {
             // Thẻ cũ được cắm lại: mất điện xóa phiên RAM, dữ liệu bền (EEPROM) giữ nguyên.
             existing.reinsert();
             this.bridge = existing;
+        } else if (Files.exists(file(cardId))) {
+            try {
+                this.bridge = SimCardBridge.restore(Files.readAllBytes(file(cardId)));
+            } catch (java.io.IOException e) {
+                throw new IllegalStateException("Không đọc được thẻ giả lập " + cardId, e);
+            }
+            CARDS.put(cardId, this.bridge);
         } else {
             byte[] adminPoint = hasConfiguredAdminKey() ? parsePemToSec1Point(adminPublicKeyPem) : null;
             this.bridge = CARDS.computeIfAbsent(cardId, id -> new SimCardBridge(id, defaultPin, adminPoint));
@@ -57,7 +113,12 @@ public class SimCardTransport implements CardTransport {
         if (bridge == null) {
             throw new IllegalStateException("Chưa kết nối tới thẻ giả lập.");
         }
-        return bridge.transmit(apduCommand);
+        byte[] response = bridge.transmit(apduCommand);
+        // PIN, số lượt thử và hồ sơ có thể vừa đổi: thẻ đã lưu thì ghi lại ngay.
+        if (Files.exists(file(cardId))) {
+            persist(cardId);
+        }
+        return response;
     }
 
     @Override

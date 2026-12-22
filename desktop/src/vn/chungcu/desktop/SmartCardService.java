@@ -5,7 +5,6 @@ import java.nio.charset.StandardCharsets;
 import java.text.Normalizer;
 import java.util.Arrays;
 import java.util.Base64;
-import java.util.HexFormat;
 
 public class SmartCardService {
     public enum ErrorCode {
@@ -61,9 +60,6 @@ public class SmartCardService {
     private static final int PURPOSE_WRITE_PROFILE = 0x03;
     private static final int PURPOSE_CHANGE_PIN = 0x04;
 
-    private static final byte[] SPKI_P256_PREFIX =
-            HexFormat.of().parseHex("3059301306072a8648ce3d020106082a8648ce3d030107034200");
-
     private final CardTransport transport;
 
     public SmartCardService(CardTransport transport) {
@@ -80,16 +76,26 @@ public class SmartCardService {
         return new CardInfo(version, provisioned, triesRemaining, cardId);
     }
 
+    /**
+     * Khóa công khai RSA của thẻ dạng SPKI PEM để đăng ký với backend. Thẻ trả
+     * {@code độ dài modulus (2) || modulus || số mũ công khai}.
+     */
     public String getPublicKeyPem() throws CardException {
-        byte[] point = sendApdu(0x11, 0x00, null, "Đọc khóa công khai");
-        if (point.length != 65 || point[0] != 0x04) {
+        byte[] raw = sendApdu(0x11, 0x00, null, "Đọc khóa công khai");
+        int modLen = raw.length < 2 ? -1 : ((raw[0] & 0xFF) << 8) | (raw[1] & 0xFF);
+        if (modLen < 128 || raw.length <= 2 + modLen) {
             throw new CardException(ErrorCode.APDU_ERROR,
-                    "Điểm khóa công khai SEC1 không hợp lệ (độ dài " + point.length + ").");
+                    "Khóa công khai RSA của thẻ không hợp lệ (độ dài " + raw.length + ").");
         }
-        byte[] spkiDer = new byte[SPKI_P256_PREFIX.length + point.length];
-        System.arraycopy(SPKI_P256_PREFIX, 0, spkiDer, 0, SPKI_P256_PREFIX.length);
-        System.arraycopy(point, 0, spkiDer, SPKI_P256_PREFIX.length, point.length);
-
+        java.math.BigInteger n = new java.math.BigInteger(1, Arrays.copyOfRange(raw, 2, 2 + modLen));
+        java.math.BigInteger e = new java.math.BigInteger(1, Arrays.copyOfRange(raw, 2 + modLen, raw.length));
+        byte[] spkiDer;
+        try {
+            spkiDer = java.security.KeyFactory.getInstance("RSA")
+                    .generatePublic(new java.security.spec.RSAPublicKeySpec(n, e)).getEncoded();
+        } catch (java.security.GeneralSecurityException ex) {
+            throw new CardException(ErrorCode.APDU_ERROR, "Không dựng được khóa RSA của thẻ: " + ex.getMessage());
+        }
         String body = Base64.getMimeEncoder(64, "\n".getBytes(StandardCharsets.US_ASCII))
                 .encodeToString(spkiDer);
         return "-----BEGIN PUBLIC KEY-----\n" + body + "\n-----END PUBLIC KEY-----";

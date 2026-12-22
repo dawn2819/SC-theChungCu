@@ -1,0 +1,116 @@
+/* Bộ màu dùng chung với web portal (portal/src/style.css). */
+.root {
+    -c-bg: #f5f6f7;
+    -c-surface: #ffffff;
+    -c-ink: #15211f;
+    -c-muted: #5d6b69;
+    -c-line: #dfe4e3;
+    -c-accent: #0f6e56;
+    -c-accent-soft: #e3f2ed;
+    -c-danger: #b3261e;
+    -c-warning: #8a5300;
+    -fx-font-family: "Segoe UI";
+    -fx-font-size: 14px;
+    -fx-background-color: -c-bg;
+    -fx-text-fill: -c-ink;
+    -fx-accent: #0f6e56;
+    -fx-focus-color: #0f6e56;
+    -fx-faint-focus-color: transparent;
+}
+.label { -fx-text-fill: -c-ink; }
+.muted { -fx-text-fill: -c-muted; }
+.title { -fx-font-size: 22px; -fx-font-weight: bold; }
+.hero { -fx-font-size: 30px; -fx-font-weight: bold; }
+.section { -fx-font-size: 15px; -fx-font-weight: bold; }
+.error { -fx-text-fill: -c-danger; }
+.ok { -fx-text-fill: -c-accent; }
+
+.card {
+    -fx-background-color: -c-surface;
+    -fx-background-radius: 12;
+    -fx-border-color: -c-line;
+    -fx-border-radius: 12;
+    -fx-padding: 20;
+}
+
+.button, .toggle-button {
+    -fx-background-color: -c-surface;
+    -fx-background-radius: 8;
+    -fx-border-color: -c-line;
+    -fx-border-radius: 8;
+    -fx-padding: 9 16;
+    -fx-text-fill: -c-ink;
+    -fx-cursor: hand;
+}
+.button:hover, .toggle-button:hover { -fx-background-color: #eef1f0; }
+.button:focused, .toggle-button:focused { -fx-border-color: -c-accent; }
+.button.primary { -fx-background-color: -c-accent; -fx-border-color: -c-accent; -fx-text-fill: white; -fx-font-weight: bold; }
+.button.primary:hover { -fx-background-color: #0b5945; }
+.button.link { -fx-background-color: transparent; -fx-border-color: transparent; -fx-text-fill: -c-accent; }
+.toggle-button:selected { -fx-background-color: -c-accent-soft; -fx-border-color: -c-accent; -fx-text-fill: -c-accent; -fx-font-weight: bold; }
+
+.segment { -fx-font-size: 18px; -fx-padding: 14 48; }
+.key { -fx-font-size: 24px; -fx-min-width: 88; -fx-min-height: 64; }
+.pin-dot { -fx-fill: transparent; -fx-stroke: -c-muted; -fx-stroke-width: 1.5; }
+.pin-dot.filled { -fx-fill: -c-ink; -fx-stroke: -c-ink; }
+
+.text-field, .password-field, .combo-box {
+    -fx-background-color: -c-surface;
+    -fx-background-radius: 8;
+    -fx-border-color: -c-line;
+    -fx-border-radius: 8;
+}
+.text-field, .password-field { -fx-padding: 9 12; -fx-text-fill: -c-ink; }
+.text-field:focused, .password-field:focused, .combo-box:focused { -fx-border-color: -c-accent; }
+
+.result { -fx-background-color: -c-accent; }
+.result.denied { -fx-background-color: -c-danger; }
+.result.problem { -fx-background-color: -c-warning; }
+.result .label { -fx-text-fill: white; }
+.result-icon { -fx-font-size: 72px; }
+.result-title { -fx-font-size: 44px; -fx-font-weight: bold; }
+.result-detail { -fx-font-size: 20px; }
+
+.drawer { -fx-background-color: -c-surface; -fx-border-color: -c-line; -fx-border-width: 0 0 0 1; -fx-padding: 16; }
+.log { -fx-font-family: "Consolas"; -fx-font-size: 11px; }
+
+.step { -fx-text-fill: -c-muted; -fx-padding: 6 12; -fx-background-radius: 16; }
+.step.current { -fx-text-fill: -c-accent; -fx-background-color: -c-accent-soft; -fx-font-weight: bold; }
+
+.scroll-pane, .scroll-pane > .viewport { -fx-background-color: transparent; -fx-background: transparent; }
+
+.sidebar { -fx-background-color: -c-surface; -fx-border-color: -c-line; -fx-border-width: 0 1 0 0; -fx-padding: 16 10; }
+.button.menu-item { -fx-background-color: transparent; -fx-border-color: transparent; -fx-alignment: CENTER_LEFT; }
+.button.menu-item:hover { -fx-background-color: #eef1f0; }
+.button.menu-item.current { -fx-background-color: -c-accent-soft; -fx-text-fill: -c-accent; -fx-font-weight: bold; }
+.button.row { -fx-alignment: CENTER_LEFT; -fx-padding: 10 14; }
+
+.reader-bar { -fx-background-color: -c-surface; -fx-border-color: -c-line; -fx-border-width: 0 0 1 0; -fx-padding: 10 16; }
+
+.result-title { -fx-font-size: 34px; }
+.result .button { -fx-text-fill: -c-ink; }
+.result .button .label { -fx-text-fill: -c-ink; }
+.result-hint { -fx-font-size: 12px; -fx-opacity: 0.8; }
+.separator .line { -fx-border-color: -c-line transparent transparent transparent; }
+
+/* Đầu đọc ở cổng */
+.terminal { -fx-padding: 20; }
+.terminal > .stack-pane {
+    -fx-background-color: -c-surface;
+    -fx-background-radius: 16;
+    -fx-border-color: -c-line;
+    -fx-border-radius: 16;
+}
+.reader-icon { -fx-font-size: 96px; -fx-text-fill: -c-muted; }
+.button.big-action { -fx-font-size: 18px; -fx-min-width: 190; -fx-min-height: 72; }
+.list-view { -fx-background-color: -c-surface; -fx-background-radius: 8; -fx-border-color: -c-line; -fx-border-radius: 8; }
+.list-cell { -fx-padding: 8 10; -fx-background-color: transparent; }
+.list-cell:filled:hover { -fx-background-color: #eef1f0; }
+.list-cell:filled:selected { -fx-background-color: -c-accent-soft; }
+
+/* Quầy quản lý */
+.badge-ok, .badge-bad { -fx-padding: 4 10; -fx-background-radius: 12; -fx-font-size: 12px; -fx-font-weight: bold; }
+.badge-ok { -fx-background-color: -c-accent-soft; -fx-text-fill: -c-accent; }
+.badge-bad { -fx-background-color: #fbe9e7; -fx-text-fill: -c-danger; }
+.button.danger { -fx-text-fill: -c-danger; -fx-border-color: #f0c4c0; }
+.button.danger:hover { -fx-background-color: #fbe9e7; }

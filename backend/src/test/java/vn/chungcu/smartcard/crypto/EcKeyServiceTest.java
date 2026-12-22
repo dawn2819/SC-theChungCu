@@ -44,6 +44,35 @@ class EcKeyServiceTest {
     }
 
     @Test
+    void acceptsRsaCardKeyAndVerifiesRsaSha256Signature() throws Exception {
+        KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA");
+        kpg.initialize(1024);
+        KeyPair kp = kpg.generateKeyPair();
+
+        EcKeyService.ParsedPublicKey parsed = ecKeyService.parseSpkiPem(EcKeyService.toSpkiPem(kp.getPublic()));
+        assertThat(parsed.algorithm()).isEqualTo(EcKeyService.ALG_RSA);
+        assertThat(parsed.spkiDer()).isEqualTo(kp.getPublic().getEncoded());
+
+        String message = "SC1|b735bc07-5108-4078-9a88-62c5db39c912|N0No4k2aVWkmgHgF_iPsll63Nj2H0VmaXCHgc37-vV8|SIM-1|GATE-01|IN";
+        Signature signer = Signature.getInstance("SHA256withRSA");
+        signer.initSign(kp.getPrivate());
+        signer.update(message.getBytes(StandardCharsets.US_ASCII));
+        byte[] sig = signer.sign();
+
+        assertThat(sig).hasSize(128);
+        assertThat(ecKeyService.verifyDerSignature(parsed.spkiDer(), message, sig)).isTrue();
+        assertThat(ecKeyService.verifyDerSignature(parsed.spkiDer(), message.replace("|IN", "|OUT"), sig)).isFalse();
+    }
+
+    @Test
+    void rejectsShortRsaKey() throws Exception {
+        KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA");
+        kpg.initialize(512);
+        String pem = EcKeyService.toSpkiPem(kpg.generateKeyPair().getPublic());
+        assertThatThrownBy(() -> ecKeyService.parseSpkiPem(pem)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     void acceptsOpenApiDemoSpkiKeys() {
         String cardPem = """
                 -----BEGIN PUBLIC KEY-----
@@ -63,7 +92,7 @@ class EcKeyServiceTest {
     }
 
     @Test
-    void rejectsNonP256AndRsaKeys() throws Exception {
+    void rejectsEcKeysOtherThanP256() throws Exception {
         KeyPairGenerator p384 = KeyPairGenerator.getInstance("EC");
         p384.initialize(new ECGenParameterSpec("secp384r1"));
         String p384Pem = EcKeyService.toSpkiPem(p384.generateKeyPair().getPublic());
@@ -71,12 +100,11 @@ class EcKeyServiceTest {
         assertThatThrownBy(() -> ecKeyService.parseSpkiPem(p384Pem))
                 .isInstanceOf(IllegalArgumentException.class);
 
+        // Thẻ RSA được chấp nhận từ V7; khóa RSA ngắn bị từ chối ở rejectsShortRsaKey.
         KeyPairGenerator rsa = KeyPairGenerator.getInstance("RSA");
         rsa.initialize(2048);
         String rsaPem = EcKeyService.toSpkiPem(rsa.generateKeyPair().getPublic());
-
-        assertThatThrownBy(() -> ecKeyService.parseSpkiPem(rsaPem))
-                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(ecKeyService.parseSpkiPem(rsaPem).algorithm()).isEqualTo(EcKeyService.ALG_RSA);
     }
 
     @Test

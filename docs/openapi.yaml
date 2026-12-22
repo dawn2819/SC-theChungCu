@@ -179,10 +179,35 @@ paths:
     get:
       operationId: listCards
       summary: Liệt kê thẻ
-      description: Lọc mã thẻ chính xác và trạng thái; sắp xếp theo cardId.
+      description: Lọc mã thẻ chính xác, trạng thái, khóa PIN, hoặc tìm gần đúng bằng q; lọc theo tầng và phòng; sắp xếp theo tầng, phòng, số thứ tự trong hộ rồi cardId.
       security:
       - AdminBearer: []
       parameters:
+      - name: q
+        in: query
+        required: false
+        description: Một phần mã thẻ hoặc họ tên, không phân biệt hoa thường.
+        schema:
+          type: string
+          maxLength: 96
+      - name: floor
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 99
+      - name: room
+        in: query
+        required: false
+        schema:
+          type: string
+          pattern: ^[0-9]{3,4}$
+      - name: pinBlocked
+        in: query
+        required: false
+        schema:
+          type: boolean
       - name: cardId
         in: query
         required: false
@@ -197,6 +222,7 @@ paths:
           enum:
           - ACTIVE
           - LOCKED
+          - CANCELLED
       - name: page
         in: query
         required: false
@@ -263,6 +289,210 @@ paths:
                   value:
                     code: FORBIDDEN
                     message: Từ chối quyền truy cập.
+  /cards/household-challenges:
+    post:
+      operationId: startHouseholdChallenge
+      summary: Phát thử thách để thẻ chủ hộ ký (hạn 5 phút, dùng một lần)
+      security:
+      - AdminBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HouseholdChallengeRequest'
+      responses:
+        '200':
+          description: Thành công.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HouseholdChallenge'
+        '400':
+          description: Dữ liệu không hợp lệ.
+        '401':
+          description: Thiếu phiên quản trị.
+        '403':
+          description: Thiếu hoặc sai xác nhận của chủ hộ.
+        '404':
+          description: Không tìm thấy thẻ.
+        '409':
+          description: Trạng thái thẻ không cho phép.
+  /cards/{cardId}/household-lock:
+    post:
+      operationId: lockByHead
+      summary: Chủ hộ khóa thẻ thành viên cùng phòng
+      security:
+      - AdminBearer: []
+      parameters:
+      - name: cardId
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{1,32}$
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HeadApproval'
+      responses:
+        '200':
+          description: Thành công.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Card'
+        '400':
+          description: Dữ liệu không hợp lệ.
+        '401':
+          description: Thiếu phiên quản trị.
+        '403':
+          description: Thiếu hoặc sai xác nhận của chủ hộ.
+        '404':
+          description: Không tìm thấy thẻ.
+        '409':
+          description: Trạng thái thẻ không cho phép.
+  /cards/{cardId}/household-head:
+    patch:
+      operationId: makeHead
+      summary: Ban quản lý chuyển quyền chủ hộ sang thẻ này
+      security:
+      - AdminBearer: []
+      parameters:
+      - name: cardId
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{1,32}$
+      responses:
+        '200':
+          description: Thành công.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Card'
+        '400':
+          description: Dữ liệu không hợp lệ.
+        '401':
+          description: Thiếu phiên quản trị.
+        '403':
+          description: Thiếu hoặc sai xác nhận của chủ hộ.
+        '404':
+          description: Không tìm thấy thẻ.
+        '409':
+          description: Trạng thái thẻ không cho phép.
+
+  /cards/{cardId}/resident:
+    patch:
+      operationId: setResidentName
+      summary: Ghi hoặc xóa họ tên chủ thẻ
+      security:
+      - AdminBearer: []
+      parameters:
+      - name: cardId
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{1,32}$
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResidentName'
+      responses:
+        '200':
+          description: Thành công.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Card'
+        '401':
+          description: Thiếu hoặc sai thông tin xác thực.
+        '404':
+          description: Không tìm thấy thẻ.
+        '409':
+          description: Thẻ đã hủy.
+  /cards/{cardId}/cancel:
+    post:
+      operationId: cancelCard
+      summary: Hủy thẻ vĩnh viễn
+      security:
+      - AdminBearer: []
+      parameters:
+      - name: cardId
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{1,32}$
+      responses:
+        '200':
+          description: Thành công.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Card'
+        '401':
+          description: Thiếu hoặc sai thông tin xác thực.
+        '404':
+          description: Không tìm thấy thẻ.
+        '409':
+          description: Thẻ đã hủy.
+  /cards/{cardId}/manual-open:
+    post:
+      operationId: requestManualOpen
+      summary: Mở cửa khẩn cấp thay thẻ (lệnh hết hạn sau 60 giây)
+      security:
+      - AdminBearer: []
+      parameters:
+      - name: cardId
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[A-Za-z0-9_-]{1,32}$
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ManualOpenRequest'
+      responses:
+        '200':
+          description: Thành công.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ManualOpenCommand'
+        '401':
+          description: Thiếu hoặc sai thông tin xác thực.
+        '404':
+          description: Không tìm thấy thẻ.
+        '409':
+          description: Thẻ đã hủy.
+  /gate/manual-opens/claim:
+    post:
+      operationId: claimManualOpen
+      summary: Cổng nhận lệnh mở cửa đang chờ, mỗi lệnh một lần
+      security:
+      - GateKey: []
+      responses:
+        '200':
+          description: Thành công.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ManualOpenCommand'
+        '204':
+          description: Không có lệnh đang chờ.
+        '401':
+          description: Thiếu hoặc sai thông tin xác thực.
+
   /cards/{cardId}/status:
     patch:
       operationId: setStatus
@@ -1186,6 +1416,95 @@ components:
       - accessToken
       - tokenType
       - expiresAt
+    HeadApproval:
+      type: object
+      additionalProperties: false
+      properties:
+        challengeId:
+          type: string
+          format: uuid
+        signature:
+          type: string
+          description: Chữ ký DER Base64 của thẻ chủ hộ trên payload.
+      required:
+      - challengeId
+      - signature
+    HouseholdChallengeRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        headCardId:
+          type: string
+        action:
+          type: string
+          enum:
+          - ADD_MEMBER
+          - LOCK_MEMBER
+        targetCardId:
+          type:
+          - string
+          - 'null'
+      required:
+      - headCardId
+      - action
+    HouseholdChallenge:
+      type: object
+      additionalProperties: false
+      properties:
+        challengeId:
+          type: string
+          format: uuid
+        payload:
+          type: string
+        expiresAt:
+          type: string
+          format: date-time
+      required:
+      - challengeId
+      - payload
+      - expiresAt
+    ResidentName:
+      type: object
+      additionalProperties: false
+      properties:
+        residentName:
+          type:
+          - string
+          - 'null'
+          maxLength: 96
+    ManualOpenRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        gateId:
+          type: string
+        direction:
+          type: string
+          enum:
+          - IN
+          - OUT
+        reason:
+          type: string
+          maxLength: 200
+      required:
+      - gateId
+      - direction
+      - reason
+    ManualOpenCommand:
+      type: object
+      additionalProperties: false
+      properties:
+        requestId:
+          type: string
+          format: uuid
+        cardId:
+          type: string
+        direction:
+          type: string
+      required:
+      - requestId
+      - cardId
+      - direction
     Issue:
       type: object
       additionalProperties: false
@@ -1198,6 +1517,29 @@ components:
         publicKeyPem:
           type: string
           description: Khóa P-256 ở dạng SPKI PEM
+        floor:
+          type:
+          - integer
+          - 'null'
+          minimum: 1
+          maximum: 99
+        roomNo:
+          type:
+          - integer
+          - 'null'
+          minimum: 1
+          maximum: 99
+          description: Đi cùng floor. Mã phòng là tầng ghép số phòng hai chữ số.
+        residentName:
+          type:
+          - string
+          - 'null'
+          maxLength: 96
+        approval:
+          description: Bắt buộc khi phòng đã có chủ hộ đang hoạt động.
+          anyOf:
+          - $ref: '#/components/schemas/HeadApproval'
+          - type: 'null'
       required:
       - cardId
       - algorithm
@@ -1216,9 +1558,37 @@ components:
           enum:
           - ACTIVE
           - LOCKED
+          - CANCELLED
         issuedAt:
           type: string
           format: date-time
+        pinBlocked:
+          type: boolean
+        floor:
+          type:
+          - integer
+          - 'null'
+        residentName:
+          type:
+          - string
+          - 'null'
+          maxLength: 96
+        room:
+          type:
+          - string
+          - 'null'
+          maxLength: 4
+        memberNo:
+          type:
+          - integer
+          - 'null'
+        householdHead:
+          type: boolean
+        residentName:
+          type:
+          - string
+          - 'null'
+          maxLength: 96
       required:
       - cardId
       - algorithm
@@ -1256,6 +1626,7 @@ components:
           enum:
           - ACTIVE
           - LOCKED
+          - CANCELLED
       required:
       - status
     Start:
@@ -1356,6 +1727,7 @@ components:
           type: string
           enum:
           - GRANTED
+          - MANUAL_OPEN
           - UNKNOWN_CARD
           - CARD_LOCKED
           - CHALLENGE_EXPIRED
@@ -1477,6 +1849,7 @@ components:
           enum:
           - SERVER
           - GATE
+          - MANAGER
         result:
           type: string
           enum:
@@ -1486,6 +1859,7 @@ components:
           type: string
           enum:
           - GRANTED
+          - MANUAL_OPEN
           - UNKNOWN_CARD
           - CARD_LOCKED
           - CHALLENGE_EXPIRED
@@ -1495,6 +1869,15 @@ components:
           - PIN_BLOCKED
           - NETWORK_OFFLINE
           - CARD_REMOVED
+        room:
+          type:
+          - string
+          - 'null'
+          maxLength: 4
+        memberNo:
+          type:
+          - integer
+          - 'null'
       required:
       - eventId
       - cardId

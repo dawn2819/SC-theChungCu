@@ -45,6 +45,32 @@ final class TestCard {
         select();
     }
 
+    /** Đối tượng applet bên trong jCardSim, để kiểm tra bộ nhớ bền của thẻ (chỉ dùng trong test). */
+    AccessCardApplet applet() {
+        try {
+            java.lang.reflect.Field runtime = com.licel.jcardsim.base.Simulator.class.getDeclaredField("runtime");
+            runtime.setAccessible(true);
+            Object rt = runtime.get(sim);
+            java.lang.reflect.Method get = com.licel.jcardsim.base.SimulatorRuntime.class
+                    .getDeclaredMethod("getApplet", AID.class);
+            get.setAccessible(true);
+            return (AccessCardApplet) get.invoke(rt, aid);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** Đọc một trường riêng của applet (chỉ dùng trong test). */
+    Object field(String name) {
+        try {
+            java.lang.reflect.Field f = AccessCardApplet.class.getDeclaredField(name);
+            f.setAccessible(true);
+            return f.get(applet());
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     /** Thẻ mới, cài không có tham số cá nhân hóa. */
     TestCard() {
         sim.installApplet(aid, AccessCardApplet.class);
@@ -142,8 +168,34 @@ final class TestCard {
         System.arraycopy(raw, raw.length - len, out, off + 32 - len, len);
     }
 
-    /** Bọc điểm SEC1 thành SubjectPublicKeyInfo DER, như desktop làm khi đăng ký khóa. */
+    /** Khóa EC là điểm SEC1 65 byte; còn lại là dạng RSA của GET_PUBLIC_KEY. */
+    static boolean isEcPoint(byte[] key) {
+        return key.length == 65 && key[0] == 0x04;
+    }
+
+    /** Khóa công khai RSA của thẻ từ GET_PUBLIC_KEY: độ dài modulus (2) || modulus || số mũ. */
+    static PublicKey rsaPublicKey(byte[] raw) {
+        int modLen = ((raw[0] & 0xFF) << 8) | (raw[1] & 0xFF);
+        if (modLen <= 0 || raw.length <= 2 + modLen) {
+            throw new IllegalArgumentException("Khóa RSA không hợp lệ (dài " + raw.length + ")");
+        }
+        BigInteger n = new BigInteger(1, java.util.Arrays.copyOfRange(raw, 2, 2 + modLen));
+        BigInteger e = new BigInteger(1, java.util.Arrays.copyOfRange(raw, 2 + modLen, raw.length));
+        try {
+            return KeyFactory.getInstance("RSA").generatePublic(new java.security.spec.RSAPublicKeySpec(n, e));
+        } catch (GeneralSecurityException ex) {
+            throw new IllegalArgumentException(ex);
+        }
+    }
+
+    /**
+     * Bọc khóa công khai thành SubjectPublicKeyInfo DER, như desktop làm khi đăng ký khóa:
+     * điểm SEC1 của khóa quản trị hoặc khóa RSA của thẻ.
+     */
     static byte[] spkiDer(byte[] point) {
+        if (!isEcPoint(point)) {
+            return rsaPublicKey(point).getEncoded();
+        }
         byte[] out = new byte[SPKI_P256_PREFIX.length + point.length];
         System.arraycopy(SPKI_P256_PREFIX, 0, out, 0, SPKI_P256_PREFIX.length);
         System.arraycopy(point, 0, out, SPKI_P256_PREFIX.length, point.length);
@@ -157,10 +209,20 @@ final class TestCard {
     }
 
     /**
-     * Xác minh giống hệt EcKeyService.verifyDerSignature của backend (nhánh tv/vu-van-dang):
-     * chữ ký DER bắt đầu bằng 0x30, SHA256withECDSA trên byte ASCII của thông điệp.
+     * Xác minh như CardKeyService.verifySignature của backend: khóa RSA của thẻ dùng SHA256withRSA;
+     * khóa EC (thẻ cũ) dùng SHA256withECDSA với chữ ký DER bắt đầu bằng 0x30.
      */
     static boolean backendVerify(byte[] point, String asciiMessage, byte[] derSignature) {
+        if (!isEcPoint(point)) {
+            try {
+                Signature verifier = Signature.getInstance("SHA256withRSA");
+                verifier.initVerify(rsaPublicKey(point));
+                verifier.update(asciiMessage.getBytes(StandardCharsets.US_ASCII));
+                return derSignature != null && verifier.verify(derSignature);
+            } catch (GeneralSecurityException | IllegalArgumentException e) {
+                return false;
+            }
+        }
         if (derSignature == null || derSignature.length < 8 || derSignature[0] != 0x30) {
             return false;
         }

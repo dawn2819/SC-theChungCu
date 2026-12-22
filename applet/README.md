@@ -1,6 +1,6 @@
 # Applet thẻ ra vào: Smart Card và mật mã
 
-**Phụ trách: Nguyễn Đình Tấn.** Applet Java Card Classic cài đặt giao thức v1 trong [giaoTiepThe.md](../docs/giaoTiepThe.md): PIN 6 chữ số khóa sau 3 lần sai, hồ sơ 5 trường mã hóa AES-128-GCM bằng khóa dẫn xuất từ PIN, ký lượt quẹt bằng ECDSA P-256 một lần cho mỗi lần nhập PIN, và mở khóa PIN bằng lệnh quản trị có chữ ký.
+**Phụ trách: Nguyễn Đình Tấn.** Applet Java Card Classic cài đặt giao thức v1 trong [giaoTiepThe.md](../docs/giaoTiepThe.md): PIN 6 chữ số khóa sau 3 lần sai, hồ sơ 5 trường mã hóa AES-128-GCM bằng khóa dẫn xuất từ PIN, PIN lưu trên thẻ dưới dạng băm SHA-256 có salt (không lưu PIN rõ), thẻ tự sinh cặp khóa RSA-1024 và ký lượt quẹt bằng RSA-SHA256 một lần cho mỗi lần nhập PIN, và mở khóa PIN bằng lệnh quản trị có chữ ký.
 
 | Thư mục | Nội dung |
 | --- | --- |
@@ -36,7 +36,7 @@ Thẻ được cá nhân hóa một lần, lúc cài applet tại trạm phát h
 độ dài mã thẻ (1) | mã thẻ ASCII (1–32) | khóa công khai quản trị SEC1 (65, bắt đầu 04) | PIN ban đầu (6 chữ số ASCII)
 ```
 
-Với P-256, 65 byte SEC1 chính là 65 byte cuối của khóa SPKI DER mà backend in ra. Khi cài, thẻ tự sinh cặp khóa ECDSA P-256, bí mật thiết bị 32 byte, salt 16 byte và tiền tố IV 4 byte. Cài không có tham số thì thẻ ở trạng thái mới: GET_INFO trả `01 00 00 00`, các lệnh còn lại trả `6985`.
+Với P-256, 65 byte SEC1 chính là 65 byte cuối của khóa SPKI DER mà backend in ra. Khi cài, thẻ tự sinh cặp khóa RSA-1024, bí mật thiết bị 32 byte, salt 16 byte và tiền tố IV 4 byte, rồi chỉ lưu `SHA-256(bí mật thiết bị ‖ salt ‖ PIN)` thay cho PIN ban đầu. Khóa quản trị vẫn là điểm ECDSA P-256 như trên. Cài không có tham số thì thẻ ở trạng thái mới: GET_INFO trả `01 00 00 00`, các lệnh còn lại trả `6985`.
 
 ## Thẻ giả lập cho desktop và khóa quản trị dùng chung
 
@@ -69,13 +69,13 @@ AID `F0 53 43 43 01 01`. Lệnh chọn: `00 A4 04 00 06 F0 53 43 43 01 01 00`. C
 | INS | Lệnh | P1 | Dữ liệu gửi | Trả về khi 9000 | Cần PIN |
 | --- | --- | --- | --- | --- | --- |
 | 10 | GET_INFO | 00 | — | `01` · trạng thái cấp (00/01) · lượt PIN còn lại · độ dài mã thẻ · mã thẻ | Không |
-| 11 | GET_PUBLIC_KEY | 00 | — | Điểm SEC1 không nén 65 byte | Không |
+| 11 | GET_PUBLIC_KEY | 00 | — | `00 80` · modulus RSA 128 byte · số mũ công khai | Không |
 | 20 | VERIFY_PIN | 01 ký · 02 đọc · 03 ghi · 04 đổi PIN | 6 chữ số ASCII | — | — |
 | 21 | CHANGE_PIN | 00 | PIN mới, 6 chữ số ASCII | — | P1 = 04 |
 | 30 | READ_PROFILE | 00 | — | Hồ sơ 5 trường | P1 = 02 |
 | 31 | WRITE_PROFILE | 00 | Hồ sơ 5 trường | — | P1 = 03 |
-| 40 | SIGN_ACCESS | 00 | `SC1\|challengeId\|nonce\|cardId\|gateId\|IN/OUT` | Chữ ký ECDSA DER (tối đa 72 byte) | P1 = 01 |
-| 50 | UNBLOCK_PIN | 00 | độ dài thông điệp (1) · `SC1-UNBLOCK\|…` · chữ ký DER của backend | `01` · chữ ký DER của thẻ trên `SC1-ACK\|…\|SUCCEEDED` | Không |
+| 40 | SIGN_ACCESS | 00 | `SC1\|challengeId\|nonce\|cardId\|gateId\|IN/OUT` | Chữ ký RSA-SHA256 PKCS#1 v1.5 (128 byte) | P1 = 01 |
+| 50 | UNBLOCK_PIN | 00 | độ dài thông điệp (1) · `SC1-UNBLOCK\|…` · chữ ký DER của backend | `01` · chữ ký RSA 128 byte của thẻ trên `SC1-ACK\|…\|SUCCEEDED` | Không |
 
 **Hồ sơ** gồm 5 trường theo thứ tự `maCD`, `maphong`, `hoten`, `sdt`, `biensoxe`. Mỗi trường là một byte độ dài rồi các byte UTF-8. Giới hạn lần lượt là 32, 16, 96, 20 và 16 byte; tổng tối đa 185 byte. Bốn trường đầu không được rỗng; `biensoxe` rỗng nghĩa là chưa đăng ký xe. Thẻ từ chối UTF-8 sai chuẩn và ký tự điều khiển. Việc chuẩn hóa NFC do desktop làm trước khi gửi.
 
@@ -88,7 +88,7 @@ AID `F0 53 43 43 01 01`. Lệnh chọn: `00 A4 04 00 06 F0 53 43 43 01 01 00`. C
 - mã cổng 1–32 ký tự `A-Z a-z 0-9 _ -`;
 - chiều đúng là `IN` hoặc `OUT` và nằm ở cuối chuỗi.
 
-Thẻ ký đúng dãy byte nhận được bằng `ALG_ECDSA_SHA_256`, tức là thẻ tự băm SHA-256. Desktop gửi thông điệp nguyên vẹn, không băm trước.
+Thẻ ký đúng dãy byte nhận được bằng `ALG_RSA_SHA_256_PKCS1`, tức là thẻ tự băm SHA-256. Chữ ký RSA PKCS#1 v1.5 là tất định: cùng thông điệp cho cùng chữ ký. Desktop gửi thông điệp nguyên vẹn, không băm trước.
 
 **Mở khóa PIN.** Thông điệp có dạng `SC1-UNBLOCK|requestId|cardId|targetGateId|sequence`. `sequence` là số thập phân từ 1 đến 4294967295, không có số 0 đầu, và phải lớn hơn số đã xử lý. Khi nhận lại đúng lệnh cuối cùng đã xử lý, thẻ trả lại biên nhận đã lưu. Thẻ cập nhật mức thử về 3, số thứ tự và biên nhận trong cùng một giao dịch bền. Thẻ chỉ tạo kết quả `SUCCEEDED`; giá trị `FAILED` để dành cho phiên bản sau.
 
@@ -124,24 +124,25 @@ PIN sai định dạng (`6700`, `6A80`) không bị trừ lượt thử.
 
 ## Ca kiểm thử (`test.bat`)
 
-Kết quả hiện tại trên jCardSim 3.0.5 đã vá: **262 kiểm tra đạt, 0 lỗi**.
+Kết quả hiện tại trên jCardSim 3.0.5 đã vá: **272 kiểm tra đạt, 0 lỗi**.
 
 | Nhóm | Kiểm tra |
 | --- | --- |
-| Thẻ mới và cá nhân hóa | GET_INFO; GET_PUBLIC_KEY 65 byte bọc được thành SPKI; sai P1/P2/INS/CLA |
+| Thẻ mới và cá nhân hóa | GET_INFO; GET_PUBLIC_KEY trả khóa RSA-1024 bọc được thành SPKI; sai P1/P2/INS/CLA |
 | Ký lượt quẹt | Hàm xác minh chép từ `EcKeyService.verifyDerSignature` của backend nhận bản gốc, từ chối bản đổi chiều/đổi cổng; ký lần hai cần PIN mới |
 | Quyền một lần | Sai mục đích, bị lệnh khác hoặc dữ liệu lỗi tiêu thụ, mất khi chọn lại hoặc rút thẻ |
 | Cấu trúc thông điệp | Sai thẻ, UUID chữ hoa, nonce sai độ dài/ký tự, cổng dài 33, chiều `in`, thừa ký tự, tiền tố khác |
 | PIN | Sai 2 lần, rút/cắm, sai lần 3 thì khóa; PIN đúng đặt lại 3 lượt; sai định dạng không trừ lượt |
+| Băm PIN | Soi bộ nhớ bền: không có trường PIN rõ, PIN không xuất hiện; băm khớp SHA-256(bí mật ‖ salt ‖ PIN); hai thẻ cùng PIN khác băm; đổi PIN tạo salt mới |
 | Hồ sơ | Tên tiếng Việt, biển số rỗng, hồ sơ 185 byte; 13 kiểu hồ sơ sai đều bị từ chối và giữ nguyên hồ sơ cũ |
 | Nghiệm thu | Sửa biển số → đổi PIN → rút/cắm → PIN cũ bị từ chối, PIN mới đọc đủ 5 trường |
 | Mở khóa PIN | Biên nhận xác minh được bằng khóa của thẻ; gửi lại trả đúng biên nhận cũ; số thứ tự cũ, sai chữ ký, sai thẻ, số sai định dạng bị từ chối; số tối đa 4294967295 |
 | Thẻ giả lập cho desktop | `SimulatedCard` nhận khóa PEM của backend; khóa riêng PKCS#8 PEM ký lệnh như backend thì mở khóa được, biên nhận xác minh được; khóa khác bị `6982`; đọc khóa từ PEM, Base64, hex, thuộc tính JVM và tệp; từ chối điểm ngoài đường cong, khóa P-384, PIN và mã thẻ sai |
-| Ngẫu nhiên | Hai thẻ có khóa khác nhau; hai chữ ký cùng thông điệp khác nhau; `r` khác tọa độ X của khóa công khai |
+| Ngẫu nhiên | Hai thẻ có modulus RSA khác nhau; chữ ký RSA dài 128 byte |
 | Mật mã | HMAC, PBKDF2 (1 đến 10.000 vòng) và AES-GCM (nhiều độ dài AAD và dữ liệu, kể cả rỗng) khớp `javax.crypto`; sửa một byte thì giải mã bị từ chối |
 
 ## Việc còn lại
 
-- **Thẻ thật.** Cần kiểm tra thẻ hỗ trợ `ALG_ECDSA_SHA_256`, `ALG_EC_FP` 256 bit, `ALG_SHA_256` và AES-128 (tức Java Card từ 3.0.1). Cần đổi sang CAP bằng Java Card SDK, ví dụ qua [ant-javacard](https://github.com/martinpaljak/ant-javacard), và cài bằng [GlobalPlatformPro](https://github.com/martinpaljak/GlobalPlatformPro) với tham số `--params` theo mục Cá nhân hóa.
+- **Thẻ thật.** Cần kiểm tra thẻ hỗ trợ `ALG_RSA_CRT` 1024 bit, `ALG_RSA_SHA_256_PKCS1`, `ALG_ECDSA_SHA_256` (xác minh lệnh quản trị), `ALG_SHA_256` và AES-128 (tức Java Card từ 3.0.1). Cần đổi sang CAP bằng Java Card SDK, ví dụ qua [ant-javacard](https://github.com/martinpaljak/ant-javacard), và cài bằng [GlobalPlatformPro](https://github.com/martinpaljak/GlobalPlatformPro) với tham số `--params` theo mục Cá nhân hóa.
 - **Thời gian PBKDF2.** Với 10.000 vòng, mỗi lần dẫn xuất khóa tốn khoảng 40.000 lần nén SHA-256; trên thẻ thật có thể mất hàng chục giây. Nếu vượt thời gian chờ, nhóm cần chốt số vòng thấp hơn (hằng `PBKDF2_ITERATIONS`) hoặc trình diễn trên giả lập.
 - **Khóa quản trị cho bản demo chung.** Đã có công cụ sinh khóa và `SimulatedCard` (mục *Thẻ giả lập cho desktop*). Đằng cần chạy backend với `APP_MANAGEMENT_PRIVATE_KEY_PEM`, và Duy cần chuyển `SimCardBridge` sang `SimulatedCard`. Nếu không, lệnh mở khóa PIN của backend vẫn bị thẻ giả lập từ chối.

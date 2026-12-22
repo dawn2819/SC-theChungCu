@@ -637,6 +637,124 @@ class AccessBackendIntegrationTest {
         return objectMapper.readTree(res.getResponse().getContentAsString()).get("accessToken").asText();
     }
 
+    @Test
+    void householdNumbersMembersAndRequiresHeadSignature() throws Exception {
+        String auth = "Bearer " + loginDemoAdmin();
+        KeyPair head = generateP256KeyPair();
+        issueInRoom(auth, "HH-HEAD", head, null)
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.room").value("1204"))
+                .andExpect(jsonPath("$.memberNo").value(1))
+                .andExpect(jsonPath("$.householdHead").value(true));
+
+        KeyPair member = generateP256KeyPair();
+        issueInRoom(auth, "HH-MEMBER", member, null)
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("HEAD_APPROVAL_REQUIRED"));
+        // Chữ ký không phải của thẻ chủ hộ bị từ chối.
+        issueInRoom(auth, "HH-MEMBER", member, approve(auth, "HH-HEAD", "ADD_MEMBER", null, member))
+                .andExpect(status().isForbidden());
+        String approval = approve(auth, "HH-HEAD", "ADD_MEMBER", null, head);
+        issueInRoom(auth, "HH-MEMBER", member, approval)
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.memberNo").value(2))
+                .andExpect(jsonPath("$.householdHead").value(false));
+        // Một lần duyệt chỉ dùng cho một thẻ.
+        issueInRoom(auth, "HH-THIRD", generateP256KeyPair(), approval).andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/v1/cards").param("floor", "12").param("room", "1204").param("q", "hh-")
+                        .header("Authorization", auth))
+                .andExpect(jsonPath("$.total").value(2))
+                .andExpect(jsonPath("$.items[0].cardId").value("HH-HEAD"));
+        mockMvc.perform(get("/api/v1/cards").param("q", "HH%").header("Authorization", auth))
+                .andExpect(jsonPath("$.total").value(0));
+
+        mockMvc.perform(post("/api/v1/cards/HH-MEMBER/household-lock").header("Authorization", auth)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(approve(auth, "HH-HEAD", "LOCK_MEMBER", "HH-MEMBER", head)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("LOCKED"));
+        mockMvc.perform(patch("/api/v1/cards/HH-MEMBER/household-head").header("Authorization", auth))
+                .andExpect(status().isConflict());
+        mockMvc.perform(patch("/api/v1/cards/HH-MEMBER/status").header("Authorization", auth)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"ACTIVE\"}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(patch("/api/v1/cards/HH-MEMBER/household-head").header("Authorization", auth))
+                .andExpect(jsonPath("$.householdHead").value(true));
+        mockMvc.perform(get("/api/v1/cards").param("cardId", "HH-HEAD").header("Authorization", auth))
+                .andExpect(jsonPath("$.items[0].householdHead").value(false));
+    }
+
+    @Test
+    void managerOpensDoorOnceAndCancelledCardStaysCancelled() throws Exception {
+        String auth = "Bearer " + loginDemoAdmin();
+        issueCard(auth.substring(7), "OPEN-CARD", generateP256KeyPair());
+        String body = "{\"gateId\":\"GATE-01\",\"direction\":\"IN\",\"reason\":\"The hong\"}";
+        mockMvc.perform(post("/api/v1/cards/OPEN-CARD/manual-open").header("Authorization", auth)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk());
+        String gateKey = "demo-gate-01-secret-key-32-bytes!";
+        mockMvc.perform(post("/api/v1/gate/manual-opens/claim").header("X-Gate-Key", gateKey))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.cardId").value("OPEN-CARD"));
+        mockMvc.perform(post("/api/v1/gate/manual-opens/claim").header("X-Gate-Key", gateKey))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(get("/api/v1/access/events").param("cardId", "OPEN-CARD").header("Authorization", auth))
+                .andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.items[0].reasonCode").value("MANUAL_OPEN"))
+                .andExpect(jsonPath("$.items[0].source").value("MANAGER"));
+
+        mockMvc.perform(patch("/api/v1/cards/OPEN-CARD/resident").header("Authorization", auth)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"residentName\":\"Le Van Cuong\"}"))
+                .andExpect(jsonPath("$.residentName").value("Le Van Cuong"));
+        mockMvc.perform(get("/api/v1/cards").param("q", "van cuong").header("Authorization", auth))
+                .andExpect(jsonPath("$.items[0].cardId").value("OPEN-CARD"));
+        mockMvc.perform(get("/api/v1/access/events").param("cardId", "OPEN-CARD").header("Authorization", auth))
+                .andExpect(jsonPath("$.items[0].residentName").value("Le Van Cuong"));
+
+        mockMvc.perform(post("/api/v1/cards/OPEN-CARD/cancel").header("Authorization", auth))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CANCELLED"));
+        mockMvc.perform(patch("/api/v1/cards/OPEN-CARD/status").header("Authorization", auth)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"ACTIVE\"}"))
+                .andExpect(status().isConflict());
+        mockMvc.perform(post("/api/v1/cards/OPEN-CARD/manual-open").header("Authorization", auth)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isConflict());
+    }
+
+    private org.springframework.test.web.servlet.ResultActions issueInRoom(
+            String auth, String cardId, KeyPair kp, String approval) throws Exception {
+        java.util.Map<String, Object> body = new java.util.HashMap<>(java.util.Map.of(
+                "cardId", cardId, "algorithm", "ECDSA_P256_SHA256",
+                "publicKeyPem", EcKeyService.toSpkiPem(kp.getPublic()), "floor", 12, "roomNo", 4));
+        if (approval != null) {
+            body.put("approval", objectMapper.readTree(approval));
+        }
+        return mockMvc.perform(post("/api/v1/cards").header("Authorization", auth)
+                .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(body)));
+    }
+
+    private String approve(String auth, String headCardId, String action, String target, KeyPair signer)
+            throws Exception {
+        java.util.Map<String, String> body = new java.util.HashMap<>(
+                java.util.Map.of("headCardId", headCardId, "action", action));
+        if (target != null) {
+            body.put("targetCardId", target);
+        }
+        JsonNode challenge = objectMapper.readTree(mockMvc.perform(post("/api/v1/cards/household-challenges")
+                        .header("Authorization", auth)
+                        .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(body)))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString());
+        Signature signature = Signature.getInstance("SHA256withECDSA");
+        signature.initSign(signer.getPrivate());
+        signature.update(challenge.get("payload").asText().getBytes(StandardCharsets.US_ASCII));
+        return objectMapper.writeValueAsString(java.util.Map.of(
+                "challengeId", challenge.get("challengeId").asText(),
+                "signature", Base64.getEncoder().encodeToString(signature.sign())));
+    }
+
     private void issueCard(String token, String cardId, KeyPair kp) throws Exception {
         String body = objectMapper.writeValueAsString(
                 new IssuePayload(cardId, "ECDSA_P256_SHA256", EcKeyService.toSpkiPem(kp.getPublic()))

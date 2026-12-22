@@ -8,10 +8,12 @@ import javacard.framework.JCSystem;
 import javacard.framework.Util;
 import javacard.security.AESKey;
 import javacard.security.CryptoException;
-import javacard.security.ECPrivateKey;
 import javacard.security.ECPublicKey;
 import javacard.security.KeyBuilder;
 import javacard.security.KeyPair;
+import javacard.security.MessageDigest;
+import javacard.security.RSAPrivateCrtKey;
+import javacard.security.RSAPublicKey;
 import javacard.security.RandomData;
 import javacard.security.Signature;
 
@@ -22,7 +24,13 @@ import javacard.security.Signature;
  * {@code độ dài mã thẻ (1) || mã thẻ ASCII || điểm công khai quản trị SEC1 (65) || PIN ban đầu (6)}.
  * Cài không có tham số thì thẻ ở trạng thái "mới".
  *
- * <p>Hồ sơ được lưu trong hai khe. Mỗi khe gồm PIN, salt và bản ghi AES-GCM. Đổi PIN hay ghi hồ sơ
+ * <p>Thẻ tự sinh cặp khóa RSA-1024 khi cá nhân hóa; khóa bí mật không bao giờ rời thẻ. Lượt quẹt và
+ * biên nhận mở khóa được ký bằng RSA-SHA256 (PKCS#1 v1.5).
+ *
+ * <p>PIN không được lưu nguyên văn: thẻ chỉ giữ {@code SHA-256(bí mật thẻ || salt || PIN)}, salt ngẫu nhiên
+ * đổi mỗi lần đổi PIN. Đọc trộm bộ nhớ bền cũng không ra PIN.
+ *
+ * <p>Hồ sơ được lưu trong hai khe. Mỗi khe gồm băm PIN, salt và bản ghi AES-GCM. Đổi PIN hay ghi hồ sơ
  * luôn ghi vào khe dự phòng rồi mới đổi byte {@code activeSlot}; phép ghi một byte trên thẻ là
  * nguyên tử nên rút thẻ giữa chừng vẫn còn nguyên trạng thái trước hoặc sau.
  */
@@ -66,7 +74,11 @@ public class AccessCardApplet extends Applet {
     static final short IV_COUNTER_LENGTH = 8;
     static final short PROFILE_MAX = 185;
     static final short RECORD_MAX = (short) (ProfileCrypto.IV_LENGTH + PROFILE_MAX + ProfileCrypto.TAG_LENGTH);
+    /** Chữ ký ECDSA DER của ban quản lý trong lệnh mở khóa. */
     static final short DER_SIGNATURE_MAX = 72;
+    /** Khóa RSA của thẻ và độ dài chữ ký RSA (bằng độ dài modulus). */
+    static final short RSA_BITS = KeyBuilder.LENGTH_RSA_1024;
+    static final short RSA_SIGNATURE_LENGTH = (short) (RSA_BITS / 8);
     static final short UUID_LENGTH = 36;
     static final short NONCE_LENGTH = 43;
     static final short SEQUENCE_LENGTH = 4;
@@ -98,19 +110,19 @@ public class AccessCardApplet extends Applet {
     private byte triesRemaining;
 
     private byte activeSlot;
-    private final byte[] slotPin;           // 2 x 6
+    private final byte[] slotPinHash;       // 2 x 32: SHA-256(deviceSecret || salt || PIN)
     private final byte[] slotSalt;          // 2 x 16
     private final byte[] slotRecord;        // 2 x (IV || bản mã || tag)
     private final short[] slotRecordLength; // 0 = chưa có hồ sơ
 
     private final KeyPair cardKeyPair;
-    private final ECPrivateKey cardPrivateKey;
-    private final ECPublicKey cardPublicKey;
+    private final RSAPrivateCrtKey cardPrivateKey;
+    private final RSAPublicKey cardPublicKey;
     private final ECPublicKey adminPublicKey;
 
     private final byte[] lastUnblockSequence;
     private final byte[] lastUnblockHash;
-    private final byte[] lastReceipt;       // kết quả (1) || chữ ký DER
+    private final byte[] lastReceipt;       // kết quả (1) || chữ ký RSA
     private short lastReceiptLength;        // 0 = chưa xử lý lệnh mở khóa nào
 
     // ------------------------------------------------------------------ Trạng thái tạm (RAM)
@@ -124,7 +136,9 @@ public class AccessCardApplet extends Applet {
     private final short[] fields;           // vị trí các trường của lệnh mở khóa
     private final AESKey profileKey;
     private final ProfileCrypto crypto;
-    private final Signature ecdsa;
+    private final Signature ecdsa;          // xác minh lệnh của ban quản lý
+    private final Signature rsa;            // thẻ ký lượt quẹt và biên nhận
+    private final MessageDigest pinDigest;
     private final RandomData random;
 
     private static final short F_REQUEST = 0;
@@ -138,19 +152,17 @@ public class AccessCardApplet extends Applet {
         deviceSecret = new byte[SECRET_LENGTH];
         ivPrefix = new byte[IV_PREFIX_LENGTH];
         ivCounter = new byte[IV_COUNTER_LENGTH];
-        slotPin = new byte[(short) (2 * PIN_LENGTH)];
+        slotPinHash = new byte[(short) (2 * ProfileCrypto.HASH_LENGTH)];
         slotSalt = new byte[(short) (2 * SALT_LENGTH)];
         slotRecord = new byte[(short) (2 * RECORD_MAX)];
         slotRecordLength = new short[2];
         lastUnblockSequence = new byte[SEQUENCE_LENGTH];
         lastUnblockHash = new byte[ProfileCrypto.HASH_LENGTH];
-        lastReceipt = new byte[(short) (1 + DER_SIGNATURE_MAX)];
+        lastReceipt = new byte[(short) (1 + RSA_SIGNATURE_LENGTH)];
 
-        cardKeyPair = new KeyPair(KeyPair.ALG_EC_FP, KeyBuilder.LENGTH_EC_FP_256);
-        cardPrivateKey = (ECPrivateKey) cardKeyPair.getPrivate();
-        cardPublicKey = (ECPublicKey) cardKeyPair.getPublic();
-        P256.setParams(cardPrivateKey);
-        P256.setParams(cardPublicKey);
+        cardKeyPair = new KeyPair(KeyPair.ALG_RSA_CRT, RSA_BITS);
+        cardPrivateKey = (RSAPrivateCrtKey) cardKeyPair.getPrivate();
+        cardPublicKey = (RSAPublicKey) cardKeyPair.getPublic();
         adminPublicKey = (ECPublicKey) KeyBuilder.buildKey(
                 KeyBuilder.TYPE_EC_FP_PUBLIC, KeyBuilder.LENGTH_EC_FP_256, false);
         P256.setParams(adminPublicKey);
@@ -167,6 +179,8 @@ public class AccessCardApplet extends Applet {
                 KeyBuilder.TYPE_AES_TRANSIENT_DESELECT, KeyBuilder.LENGTH_AES_128, false);
         crypto = new ProfileCrypto();
         ecdsa = Signature.getInstance(Signature.ALG_ECDSA_SHA_256, false);
+        rsa = Signature.getInstance(Signature.ALG_RSA_SHA_256_PKCS1, false);
+        pinDigest = MessageDigest.getInstance(MessageDigest.ALG_SHA_256, false);
         random = RandomData.getInstance(RandomData.ALG_SECURE_RANDOM);
 
         short dataOff = findAppletData(bArray, bOffset, bLength);
@@ -236,7 +250,7 @@ public class AccessCardApplet extends Applet {
         random.generateData(deviceSecret, (short) 0, SECRET_LENGTH);
         random.generateData(ivPrefix, (short) 0, IV_PREFIX_LENGTH);
         random.generateData(slotSalt, (short) 0, SALT_LENGTH);
-        Util.arrayCopy(b, pinOff, slotPin, (short) 0, PIN_LENGTH);
+        hashPin(b, pinOff, (byte) 0, slotPinHash, (short) 0);
         cardKeyPair.genKeyPair();
 
         activeSlot = 0;
@@ -340,8 +354,11 @@ public class AccessCardApplet extends Applet {
         byte[] buf = apdu.getBuffer();
         requireP1Zero(buf);
         requireProvisioned();
-        short len = cardPublicKey.getW(buf, (short) 0);
-        apdu.setOutgoingAndSend((short) 0, len);
+        // độ dài modulus (2) || modulus || số mũ công khai
+        short modLen = cardPublicKey.getModulus(buf, (short) 2);
+        Util.setShort(buf, (short) 0, modLen);
+        short expLen = cardPublicKey.getExponent(buf, (short) (2 + modLen));
+        apdu.setOutgoingAndSend((short) 0, (short) (2 + modLen + expLen));
     }
 
     // ------------------------------------------------------------------ INS 20, 21
@@ -364,8 +381,9 @@ public class AccessCardApplet extends Applet {
         }
         // Ghi bền lượt giảm trước khi so sánh: rút thẻ lúc này vẫn mất một lượt.
         triesRemaining = (byte) (triesRemaining - 1);
-        short pinOff = (short) (activeSlot * PIN_LENGTH);
-        if (!constantTimeEquals(buf, ISO7816.OFFSET_CDATA, slotPin, pinOff, PIN_LENGTH)) {
+        hashPin(buf, ISO7816.OFFSET_CDATA, activeSlot, digest, (short) 0);
+        if (!constantTimeEquals(digest, (short) 0, slotPinHash,
+                (short) (activeSlot * ProfileCrypto.HASH_LENGTH), ProfileCrypto.HASH_LENGTH)) {
             if (triesRemaining == 0) {
                 ISOException.throwIt(SW_PIN_BLOCKED);
             }
@@ -398,9 +416,9 @@ public class AccessCardApplet extends Applet {
             plainLength = decryptRecord(active, scratch, (short) 0);   // khóa cũ trong RAM
         }
 
-        // Chuẩn bị khe dự phòng: PIN mới, salt mới, bản ghi mã hóa bằng khóa mới.
+        // Chuẩn bị khe dự phòng: salt mới, băm PIN mới, bản ghi mã hóa bằng khóa mới.
         random.generateData(slotSalt, (short) (spare * SALT_LENGTH), SALT_LENGTH);
-        Util.arrayCopyNonAtomic(buf, ISO7816.OFFSET_CDATA, slotPin, (short) (spare * PIN_LENGTH), PIN_LENGTH);
+        hashPin(buf, ISO7816.OFFSET_CDATA, spare, slotPinHash, (short) (spare * ProfileCrypto.HASH_LENGTH));
         deriveKey(buf, ISO7816.OFFSET_CDATA, spare);
         if (plainLength > 0) {
             encryptRecord(spare, scratch, (short) 0, plainLength);
@@ -439,7 +457,8 @@ public class AccessCardApplet extends Applet {
         }
         byte active = activeSlot;
         byte spare = (byte) (1 - active);
-        Util.arrayCopyNonAtomic(slotPin, (short) (active * PIN_LENGTH), slotPin, (short) (spare * PIN_LENGTH), PIN_LENGTH);
+        Util.arrayCopyNonAtomic(slotPinHash, (short) (active * ProfileCrypto.HASH_LENGTH),
+                slotPinHash, (short) (spare * ProfileCrypto.HASH_LENGTH), ProfileCrypto.HASH_LENGTH);
         Util.arrayCopyNonAtomic(slotSalt, (short) (active * SALT_LENGTH), slotSalt, (short) (spare * SALT_LENGTH), SALT_LENGTH);
         encryptRecord(spare, buf, ISO7816.OFFSET_CDATA, len);
         activeSlot = spare;   // điểm chuyển nguyên tử
@@ -456,8 +475,8 @@ public class AccessCardApplet extends Applet {
         if (!isValidSwipe(buf, ISO7816.OFFSET_CDATA, len)) {
             ISOException.throwIt(ISO7816.SW_WRONG_DATA);
         }
-        ecdsa.init(cardPrivateKey, Signature.MODE_SIGN);
-        short sigLen = ecdsa.sign(buf, ISO7816.OFFSET_CDATA, len, scratch, (short) 0);
+        rsa.init(cardPrivateKey, Signature.MODE_SIGN);
+        short sigLen = rsa.sign(buf, ISO7816.OFFSET_CDATA, len, scratch, (short) 0);
         Util.arrayCopyNonAtomic(scratch, (short) 0, buf, (short) 0, sigLen);
         apdu.setOutgoingAndSend((short) 0, sigLen);
     }
@@ -516,8 +535,8 @@ public class AccessCardApplet extends Applet {
         p = Util.arrayCopyNonAtomic(SUFFIX_SUCCEEDED, (short) 0, scratch, p, (short) SUFFIX_SUCCEEDED.length);
 
         record[0] = OUTCOME_SUCCEEDED;
-        ecdsa.init(cardPrivateKey, Signature.MODE_SIGN);
-        short receiptSigLen = ecdsa.sign(scratch, (short) 0, p, record, (short) 1);
+        rsa.init(cardPrivateKey, Signature.MODE_SIGN);
+        short receiptSigLen = rsa.sign(scratch, (short) 0, p, record, (short) 1);
 
         JCSystem.beginTransaction();
         triesRemaining = PIN_TRY_LIMIT;
@@ -599,6 +618,19 @@ public class AccessCardApplet extends Applet {
             }
         }
         return true;
+    }
+
+    // ------------------------------------------------------------------ Băm PIN
+
+    /**
+     * {@code SHA-256(bí mật thẻ || salt của khe || PIN)}. Bí mật thẻ khiến bảng tra sẵn vô dụng kể cả khi
+     * lộ salt; salt đổi theo mỗi lần đổi PIN nên cùng một PIN cũng ra băm khác.
+     */
+    private void hashPin(byte[] pin, short pinOff, byte slot, byte[] out, short outOff) {
+        pinDigest.reset();
+        pinDigest.update(deviceSecret, (short) 0, SECRET_LENGTH);
+        pinDigest.update(slotSalt, (short) (slot * SALT_LENGTH), SALT_LENGTH);
+        pinDigest.doFinal(pin, pinOff, PIN_LENGTH, out, outOff);
     }
 
     // ------------------------------------------------------------------ Hồ sơ mã hóa

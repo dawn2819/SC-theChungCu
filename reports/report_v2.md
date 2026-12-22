@@ -4,6 +4,18 @@
 
 **Demo trên máy đang dùng** có portal tại [localhost:5001](http://localhost:5001), ô API Base URL trên desktop dùng `http://localhost:5000/api/v1`, và PostgreSQL trong container `sc-demo-ready` dùng cổng 5002. Mục 5 hướng dẫn dựng một môi trường riêng khi cần chạy lại từ đầu.
 
+**Cập nhật ngày 22/12/2026: khóa RSA và băm PIN trên thẻ.** Bản cục bộ (chưa commit) sửa hai điểm còn thiếu so với tiêu chí chấm:
+
+| Thay đổi | Chi tiết |
+| --- | --- |
+| Cặp khóa của thẻ | Applet tự sinh cặp khóa **RSA-1024** khi cá nhân hóa, khóa riêng không rời thẻ. Lượt quẹt, duyệt của chủ hộ và biên nhận mở khóa PIN ký bằng **RSA-SHA256** (PKCS#1 v1.5, 128 byte). GET_PUBLIC_KEY trả `00 80` · modulus 128 byte · số mũ. Khóa quản trị dùng để ký lệnh mở PIN vẫn là ECDSA P-256. |
+| PIN trên thẻ | Không còn lưu PIN rõ. Thẻ chỉ giữ `SHA-256(bí mật thẻ ‖ salt ‖ PIN)`; salt 16 byte ngẫu nhiên, tạo mới mỗi lần đổi PIN. |
+| Backend | Nhận khóa thẻ RSA (từ 1024 bit) và xác minh SHA256withRSA; thẻ ECDSA cũ vẫn hợp lệ. Migration **V7__rsa_card_keys** cho phép `algorithm` là `RSA_SHA256` hoặc `ECDSA_P256_SHA256`. Desktop đăng ký thẻ mới với `RSA_SHA256`. |
+| Thẻ giả lập | Ảnh thẻ lưu trên máy đổi định dạng; thẻ giả lập tạo trước bản này phải cấp lại. |
+| Kiểm thử | Applet **272 kiểm tra đạt, 0 lỗi** (thêm ca soi bộ nhớ thẻ: không có PIN rõ, băm đúng công thức, đổi PIN đổi salt). Unit test khóa của backend 7/7 đạt. Kiểm thử giao diện desktop với backend thật 16/16 đạt, gồm khóa PIN rồi mở khóa bằng biên nhận RSA. Chưa chạy lại integration test backend vì máy không có Docker. |
+
+Các mục bên dưới giữ nguyên kết quả tại thời điểm nghiệm thu trước đó.
+
 ## 1. Trạng thái các nhánh trên GitHub
 
 GitHub có 5 nhánh. Commit mới thay đổi 6 tệp trong desktop. Bốn nhánh cá nhân vẫn đã được ghép đủ vào main.
@@ -33,7 +45,7 @@ Nguồn đối chiếu gồm [client desktop](../desktop/src/vn/chungcu/desktop/
 
 | Thành phần | Có thể sử dụng | Còn thiếu |
 | --- | --- | --- |
-| Applet của Tấn | PIN 6 số, khóa sau 3 lần sai, quyền ký một lần, hồ sơ 5 trường mã hóa AES-GCM, đổi PIN, chữ ký ECDSA P-256, nhận lệnh mở PIN và ký biên nhận. SimulatedCard nhận khóa quản trị ngoài. | Nạp CAP lên thẻ thật, đo thời gian PBKDF2, kiểm tra rút nguồn và đầu đọc thực tế. |
+| Applet của Tấn | PIN 6 số, khóa sau 3 lần sai, quyền ký một lần, hồ sơ 5 trường mã hóa AES-GCM, đổi PIN, chữ ký ECDSA P-256 (từ 22/12 chuyển sang RSA-1024 và PIN lưu dạng băm, xem đầu báo cáo), nhận lệnh mở PIN và ký biên nhận. SimulatedCard nhận khóa quản trị ngoài. | Nạp CAP lên thẻ thật, đo thời gian PBKDF2, kiểm tra rút nguồn và đầu đọc thực tế. |
 | Backend của Đằng | Xác thực admin/cổng, cấp thẻ, phát challenge 60 giây, xác minh, nhật ký, chống trùng, khóa quản trị, nhận log gửi bù, yêu cầu/biên nhận mở PIN và API khóa công khai quản trị. | Hoàn tất bàn giao các API vào giao diện, chốt cấu hình demo chung và khóa quản trị bền qua khởi động lại. |
 | Desktop của Duy | Kết nối thẻ ảo, cấp thẻ, đọc/ghi hồ sơ, đổi PIN, chọn IN/OUT, ký và gọi API xét quyền, banner mô phỏng cửa. | PIN mới mỗi lượt, mã lượt hiển thị, lưu bền/gửi bù, chuyển lệnh mở PIN, đầu đọc PC/SC và điều khiển khóa điện. |
 | Portal của Phúc | Đăng nhập, danh sách thẻ có trạng thái/ngày cấp, lọc thẻ/trạng thái, nhật ký có mã lượt/lý do, lọc thẻ/chiều/kết quả/khoảng giờ, phân trang và giờ Việt Nam. | Nút khóa/mở thẻ, tạo và theo dõi yêu cầu mở PIN, sửa xử lý hết phiên và dữ liệu còn giữ sau đăng xuất. |
@@ -46,7 +58,7 @@ Môi trường kiểm tra gồm Windows, JDK 17.0.14, Node 24.11.1, PostgreSQL 1
 
 | Kiểm tra | Kết quả |
 | --- | --- |
-| Applet test.bat | **262 kiểm tra đạt, 0 lỗi**. |
+| Applet test.bat | **262 kiểm tra đạt, 0 lỗi** (bản 22/12: 272 đạt). |
 | Backend Maven package | **BUILD SUCCESS, 11 ca đạt**, gồm 6 ca tích hợp và 5 ca mật mã, 0 lỗi và 0 bỏ qua. |
 | Portal npm ci và npm run build | Cài theo lockfile và build TypeScript/Vite thành công. |
 | Trình tích hợp qua HTTP | Cấp thẻ, ký IN/OUT, gửi lại từng chữ ký, đối chiếu đúng 2 log đều đạt. Lần gửi lại trả openDoor=false. |

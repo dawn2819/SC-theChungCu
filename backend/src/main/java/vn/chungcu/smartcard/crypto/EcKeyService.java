@@ -7,20 +7,38 @@ import java.security.KeyFactory;
 import java.security.PublicKey;
 import java.security.Signature;
 import java.security.interfaces.ECPublicKey;
+import java.security.interfaces.RSAPublicKey;
 import java.security.spec.ECGenParameterSpec;
 import java.security.spec.ECParameterSpec;
 import java.security.spec.X509EncodedKeySpec;
 import java.util.Base64;
 import org.springframework.stereotype.Service;
 
+/**
+ * Khóa công khai của thẻ. Thẻ mới dùng RSA (ít nhất 1024 bit, ký SHA256withRSA); thẻ cấp trước đó dùng
+ * ECDSA P-256 vẫn được chấp nhận. Khóa quản trị vẫn là ECDSA P-256 (xem ManagementKeyProvider).
+ */
 @Service
 public class EcKeyService {
+
+    public static final String ALG_ECDSA = "ECDSA_P256_SHA256";
+    public static final String ALG_RSA = "RSA_SHA256";
+    public static final int RSA_MIN_BITS = 1024;
 
     private static final String BEGIN_PUBLIC_KEY = "-----BEGIN PUBLIC KEY-----";
     private static final String END_PUBLIC_KEY = "-----END PUBLIC KEY-----";
     private static final ECParameterSpec P256_SPEC = resolveP256Spec();
 
-    public record ParsedPublicKey(ECPublicKey publicKey, byte[] spkiDer, byte[] fingerprint) {}
+    public record ParsedPublicKey(PublicKey publicKey, byte[] spkiDer, byte[] fingerprint) {
+        /** Tên thuật toán lưu trong bảng cards. */
+        public String algorithm() {
+            return algorithmOf(publicKey);
+        }
+    }
+
+    public static String algorithmOf(PublicKey key) {
+        return key instanceof RSAPublicKey ? ALG_RSA : ALG_ECDSA;
+    }
 
     private static ECParameterSpec resolveP256Spec() {
         try {
@@ -64,44 +82,57 @@ public class EcKeyService {
         } catch (IllegalArgumentException ex) {
             throw new IllegalArgumentException("Invalid Base64 in SPKI PEM", ex);
         }
-        try {
-            KeyFactory kf = KeyFactory.getInstance("EC");
-            PublicKey pub = kf.generatePublic(new X509EncodedKeySpec(rawDer));
-            if (!(pub instanceof ECPublicKey ecPub) || !isP256(ecPub.getParams())) {
-                throw new IllegalArgumentException("Public key must be ECDSA P-256 (secp256r1)");
-            }
-            byte[] canonicalDer = ecPub.getEncoded();
-            byte[] fingerprint = CryptoUtil.sha256(canonicalDer);
-            return new ParsedPublicKey(ecPub, canonicalDer, fingerprint);
-        } catch (GeneralSecurityException ex) {
-            throw new IllegalArgumentException("Invalid ECDSA P-256 SPKI public key", ex);
+        PublicKey pub = decodeAny(rawDer);
+        if (pub == null) {
+            throw new IllegalArgumentException("Public key must be RSA (>= 1024 bit) or ECDSA P-256 SPKI");
         }
+        byte[] canonicalDer = pub.getEncoded();
+        byte[] fingerprint = CryptoUtil.sha256(canonicalDer);
+        return new ParsedPublicKey(pub, canonicalDer, fingerprint);
     }
 
-    public ECPublicKey decodeSpkiDer(byte[] spkiDer) {
-        try {
-            KeyFactory kf = KeyFactory.getInstance("EC");
-            PublicKey pub = kf.generatePublic(new X509EncodedKeySpec(spkiDer));
-            if (!(pub instanceof ECPublicKey ecPub) || !isP256(ecPub.getParams())) {
-                throw new IllegalStateException("Stored key is not ECDSA P-256");
+    /** Khóa RSA đủ dài hoặc ECDSA P-256; null nếu không phải hai loại đó. */
+    private static PublicKey decodeAny(byte[] spkiDer) {
+        for (String type : new String[] {"RSA", "EC"}) {
+            try {
+                PublicKey pub = KeyFactory.getInstance(type).generatePublic(new X509EncodedKeySpec(spkiDer));
+                if (pub instanceof RSAPublicKey rsa && rsa.getModulus().bitLength() >= RSA_MIN_BITS) {
+                    return rsa;
+                }
+                if (pub instanceof ECPublicKey ec && isP256(ec.getParams())) {
+                    return ec;
+                }
+            } catch (GeneralSecurityException ex) {
+                // Thử loại tiếp theo.
             }
-            return ecPub;
-        } catch (GeneralSecurityException ex) {
-            throw new IllegalStateException("Failed to decode stored SPKI key", ex);
         }
+        return null;
     }
 
+    public PublicKey decodeSpkiDer(byte[] spkiDer) {
+        PublicKey pub = decodeAny(spkiDer);
+        if (pub == null) {
+            throw new IllegalStateException("Stored key is neither RSA nor ECDSA P-256");
+        }
+        return pub;
+    }
+
+    /** Xác minh chữ ký của thẻ: SHA256withRSA (PKCS#1 v1.5) cho khóa RSA, SHA256withECDSA (DER) cho khóa EC. */
     public boolean verifyDerSignature(byte[] spkiDer, String asciiMessage, byte[] derSignature) {
-        if (derSignature == null || derSignature.length < 8 || derSignature[0] != 0x30) {
+        if (derSignature == null || derSignature.length < 8) {
             return false;
         }
         try {
-            ECPublicKey publicKey = decodeSpkiDer(spkiDer);
-            Signature verifier = Signature.getInstance("SHA256withECDSA");
+            PublicKey publicKey = decodeSpkiDer(spkiDer);
+            boolean rsa = publicKey instanceof RSAPublicKey;
+            if (!rsa && derSignature[0] != 0x30) {
+                return false;
+            }
+            Signature verifier = Signature.getInstance(rsa ? "SHA256withRSA" : "SHA256withECDSA");
             verifier.initVerify(publicKey);
             verifier.update(asciiMessage.getBytes(StandardCharsets.US_ASCII));
             return verifier.verify(derSignature);
-        } catch (GeneralSecurityException ex) {
+        } catch (GeneralSecurityException | IllegalStateException ex) {
             return false;
         }
     }

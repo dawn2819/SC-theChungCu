@@ -69,7 +69,10 @@ public final class AccessDtos {
             Instant receivedAt,
             String source,
             String result,
-            String reasonCode
+            String reasonCode,
+            String room,
+            Integer memberNo,
+            String residentName
     ) {}
 
     public record EventPageResponse(

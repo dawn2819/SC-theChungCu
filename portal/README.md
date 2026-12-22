@@ -1,6 +1,6 @@
-# Portal quản trị · Phần 1
+# Portal quản trị
 
-Màn hình đăng nhập, danh sách thẻ và tra nhật ký ra vào, dùng API backend hiện có.
+Ba trang: Tổng quan (số liệu hôm nay, thẻ cần xử lý), Thẻ (tìm theo tên, phòng; khóa, mở khóa, mở khóa PIN) và Nhật ký.
 
 ## Chạy
 
@@ -19,7 +19,7 @@ Mở `http://localhost:5173`. Vite chuyển tiếp `/api` đến backend ở `ht
 ## Kiểm tra mốc tuần 1
 
 1. Chạy trình tích hợp của backend trên cùng CSDL và ghi lại `cardId` cùng hai `eventId`.
-2. Đăng nhập portal, nhập `cardId` vào bộ lọc và tra cứu.
+2. Đăng nhập portal, vào trang Nhật ký và nhập đầy đủ `cardId` vào ô Mã thẻ.
 3. Đối chiếu từng `eventId`, chiều, cổng và kết quả với đầu ra trình tích hợp.
 
 Portal hiển thị giờ Việt Nam. Bộ lọc thời gian nhận giờ Việt Nam và gửi UTC tới backend. Mốc bắt đầu được tính trong khoảng, mốc kết thúc nằm ngoài khoảng. Phiên đăng nhập nằm trong bộ nhớ tab, tải lại trang cần đăng nhập lại.

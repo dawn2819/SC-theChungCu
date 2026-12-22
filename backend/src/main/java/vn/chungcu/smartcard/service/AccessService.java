@@ -460,7 +460,10 @@ public class AccessService {
         List<EventResponse> items = namedJdbc.query(
                 """
                 SELECT event_id, presented_card_id, direction, gate_id, occurred_at,
-                       received_at, source, result, reason_code
+                       received_at, source, result, reason_code,
+                       (SELECT c.room FROM cards c WHERE c.card_id = access_events.presented_card_id) AS room,
+                       (SELECT c.member_no FROM cards c WHERE c.card_id = access_events.presented_card_id) AS member_no,
+                       (SELECT c.resident_name FROM cards c WHERE c.card_id = access_events.presented_card_id) AS resident_name
                 FROM access_events
                 """ + where + " ORDER BY occurred_at DESC, event_id DESC LIMIT :limit OFFSET :offset",
                 params,
@@ -473,7 +476,10 @@ public class AccessService {
                         rs.getTimestamp("received_at").toInstant(),
                         rs.getString("source"),
                         rs.getString("result"),
-                        rs.getString("reason_code")
+                        rs.getString("reason_code"),
+                        rs.getString("room"),
+                        rs.getObject("member_no", Integer.class),
+                        rs.getString("resident_name")
                 )
         );
 
